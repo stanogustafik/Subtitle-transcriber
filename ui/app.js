@@ -346,15 +346,16 @@ async function init() {
 }
 /* V okne (pywebview) je most do Pythonu (window.pywebview.api) pripravený až po udalosti
    „pywebviewready“, nie pri DOMContentLoaded. Bez čakania zlyhalo get_state a okno ostalo bez textov. */
-let started = false;
+let started = false, tries = 0;
+// pywebview vytvorí window.pywebview.api ešte pred tým, než doň doplní metódy; preto sa pozeráme
+// priamo na get_state a pri neúspechu to skúsime znova (inak by okno ostalo bez dát z Pythonu).
+const bridgeReady = () => !!(window.pywebview && window.pywebview.api && typeof window.pywebview.api.get_state === "function");
 function boot() {
   if (started) return;
+  if (!DEV && !VIA_HTTP && !bridgeReady()) { if (tries++ < 100) setTimeout(boot, 200); return; }
   started = true;
-  init().catch(e => { console.error(e); started = false; });
+  init().catch(e => { console.error(e); started = false; if (tries++ < 100) setTimeout(boot, 200); });
 }
 const VIA_HTTP = location.protocol.startsWith("http");  // devserver alebo záložný režim v prehliadači
-if (DEV || VIA_HTTP || (window.pywebview && window.pywebview.api)) {
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
-} else {
-  window.addEventListener("pywebviewready", boot);
-}
+window.addEventListener("pywebviewready", boot);
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
