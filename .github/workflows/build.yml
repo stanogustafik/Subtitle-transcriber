@@ -6,6 +6,7 @@ on:
   pull_request:
   push:
     tags: ["v*"]
+    branches: ["release/v*"]   # vetva release/v0.1.0 zostaví .exe a vytvorí pre-release v0.1.0
 
 jobs:
   test:
@@ -53,7 +54,7 @@ jobs:
 
   release:
     needs: build-windows
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -67,6 +68,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" release/SubtitleTranscriber.exe
-          --prerelease --title "Subtitle Transcriber $GITHUB_REF_NAME"
-          --notes-file "docs/release-$GITHUB_REF_NAME.md"
+          TAG="${GITHUB_REF_NAME#release/}";
+          gh release create "$TAG" release/SubtitleTranscriber.exe --target "$GITHUB_SHA"
+          --prerelease --title "Subtitle Transcriber $TAG"
+          --notes-file "docs/release-$TAG.md"
