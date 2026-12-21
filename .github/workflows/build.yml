@@ -17,6 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest
+      - run: npm install --no-save jsdom   # test, že okno vyplní texty po pywebviewready
       - run: python -m pytest -q tests
 
   build-windows:

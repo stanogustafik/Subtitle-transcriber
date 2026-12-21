@@ -18,7 +18,7 @@ from . import store as store_mod
 from .i18n import AppError
 from .pipeline import Settings, transcribe
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 
 MEDIA_TYPES = ("Video / Audio (*.mp4;*.mkv;*.mov;*.avi;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac;*.aac)", "All files (*.*)")
 SRT_TYPES = ("SRT (*.srt)",)

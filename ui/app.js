@@ -42,6 +42,7 @@ function fmtTime(sec) {
 
 function applyI18n() {
   document.documentElement.lang = state.lang;
+  if (!document.querySelector("#ui-lang")) return;
   $$("[data-i18n]").forEach(el => (el.innerHTML = t(el.dataset.i18n)));
   $$("[data-i18n-ph]").forEach(el => (el.placeholder = t(el.dataset.i18nPh)));
   $$("[data-i18n-title]").forEach(el => (el.title = t(el.dataset.i18nTitle)));
@@ -295,6 +296,7 @@ async function presetAction(act) {
 
 /* ---------- štart ---------- */
 async function init() {
+  applyI18n();  // statické texty hneď, aj keby Python ešte neodpovedal
   const s = await api("get_state");
   Object.assign(state, {
     lang: s.ui_lang || "en", uiLangs: s.ui_langs, langs: s.langs, songPrefixes: s.song_prefixes,
@@ -342,4 +344,17 @@ async function init() {
   // záložný režim v prehliadači: server sa ukončí, keď sa karta zatvorí
   if (!DEV && !(window.pywebview && window.pywebview.api)) { api("ping"); setInterval(() => api("ping"), 5000); }
 }
-document.addEventListener("DOMContentLoaded", init);
+/* V okne (pywebview) je most do Pythonu (window.pywebview.api) pripravený až po udalosti
+   „pywebviewready“, nie pri DOMContentLoaded. Bez čakania zlyhalo get_state a okno ostalo bez textov. */
+let started = false;
+function boot() {
+  if (started) return;
+  started = true;
+  init().catch(e => { console.error(e); started = false; });
+}
+const VIA_HTTP = location.protocol.startsWith("http");  // devserver alebo záložný režim v prehliadači
+if (DEV || VIA_HTTP || (window.pywebview && window.pywebview.api)) {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+} else {
+  window.addEventListener("pywebviewready", boot);
+}

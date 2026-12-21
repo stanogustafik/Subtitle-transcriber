@@ -214,3 +214,36 @@ def test_dialog_without_window_or_tk_returns_none(tmp_path, monkeypatch):
 
     monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
     assert Api()._dialog("open") is None
+
+
+def _node_with_jsdom():
+    import shutil as sh
+
+    node = sh.which("node")
+    if not node:
+        return None
+    ok = subprocess.run([node, "-e", "require('jsdom')"], capture_output=True).returncode == 0
+    return node if ok else None
+
+
+def test_ui_texts_fill_in_after_pywebviewready():
+    """Okno na Windows ostalo bez textov: init bežal skôr, než pywebview pripravil most do Pythonu."""
+    node = _node_with_jsdom()
+    if not node:
+        pytest.skip("node + jsdom nie sú k dispozícii")
+    root = Path(__file__).resolve().parent.parent
+    r = subprocess.run([node, str(root / "tests" / "ui_boot.js"), str(root / "ui")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_build_bundles_ui_and_translations():
+    root = Path(__file__).resolve().parent.parent
+    build = (root / "build.py").read_text(encoding="utf-8")
+    assert '"ui' in build and '"config' in build  # --add-data ui a config (prompty)
+    for f in ("index.html", "app.js", "i18n.js", "app.css"):
+        assert (root / "ui" / f).exists()
+    html = (root / "ui" / "index.html").read_text(encoding="utf-8")
+    assert 'src="i18n.js"' in html and 'src="app.js"' in html
+    js = (root / "ui" / "i18n.js").read_text(encoding="utf-8")
+    for lang in ("en:", "sk:", "cs:"):
+        assert f"\n  {lang} {{" in js
