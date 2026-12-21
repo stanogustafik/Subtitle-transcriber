@@ -52,6 +52,8 @@ function Invoke-Smoke([string]$name, [string[]]$extra) {
 
 $okWindow = Invoke-Smoke "okno" @()
 # Ako v C:\Program Files bez práv správcu: značky sa nedajú odstrániť, okno musí naštartovať aj tak (exe.config)
+# prvý beh značky odstránil -> znova ich nastaviť, aby skúška naozaj bežala so zablokovanými DLL
+foreach ($f in $files) { Set-Content -LiteralPath $f.FullName -Stream Zone.Identifier -Value $zone }
 $env:SUBTITLER_NO_UNBLOCK = "1"
 $okLocked = Invoke-Smoke "okno-bez-odblokovania" @()
 # Kontrola príčiny (len do logu): bez exe.config by malo okno v tomto stave zlyhať
