@@ -172,7 +172,7 @@ function renderSummary() {
     : t("sum_song_nomark", { c: P().song_max_chars, l: P().song_max_lines });
   const model = (state.models.find(m => m.id === P().model) || { label: P().model }).label;
   $("#summary").innerHTML = `<b>${t("sum_langs")}</b><ul>${pairs}</ul><ul>
-    <li>${t("sum_limits", { c: P().max_chars, l: P().max_lines })}</li><li>${song}</li><li>${esc(t("sum_model", { m: model }))}</li></ul>`;
+    <li>${t("sum_limits", { c: P().max_chars, l: P().max_lines })}</li><li>${t("sum_dash_" + (P().dash_mode || "inside"))}</li><li>${song}</li><li>${esc(t("sum_model", { m: model }))}</li></ul>`;
 }
 
 /* ---------- predvoľby, vrch ---------- */

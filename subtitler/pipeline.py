@@ -36,6 +36,7 @@ class Settings:
     song_prefix: str = ""                # "" = predvolené podľa jazyka rozhrania
     song_max_chars: int = 34
     song_max_lines: int = 1
+    dash_mode: str = "inside"            # pomlčka: "off" | "inside" (dvaja v titulku) | "turn" (každá nová replika)
     min_dur: float = 1.0                 # s
     max_dur: float = 7.0                 # s
     cps: float = 17.0                    # max. znakov za sekundu (rýchlosť čítania)
@@ -185,12 +186,60 @@ def merge_chunk(cues: list[dict], chunk: media.Chunk) -> list[dict]:
     return out
 
 
+DASH = "- "
+DASH_RE = re.compile(r"^\s*[-\u2013\u2014]\s*")
+
+
+def split_turns(text: str) -> list[str]:
+    """Text titulku → repliky. Nová replika začína riadkom s pomlčkou (model ňou označuje zmenu hovoriaceho)."""
+    turns: list[str] = []
+    for line in text.split("\n"):
+        if DASH_RE.match(line) or not turns:
+            turns.append(DASH_RE.sub("", line))
+        else:
+            turns[-1] += " " + line
+    return [t.strip() for t in turns if t.strip()]
+
+
+def speech_groups(turns: list[str], new_turn: bool, mode: str, max_chars: int, max_lines: int) -> list[list[str]]:
+    """Repliky → titulky (skupiny riadkov). Pomlčka sa ráta do limitu znakov na riadok.
+    new_turn: prvá replika je začiatok novej repliky (iný hovoriaci než v predošlom titulku).
+    mode "turn": pomlčka na začiatku každej novej repliky; "inside": len keď sú v jednom titulku dve repliky."""
+    width, max_lines = max(10, int(max_chars)), max(1, int(max_lines))
+    reserve = len(DASH)  # miesto na pomlčku si nechávame vždy, aby sa riadok po jej pridaní nepredĺžil
+    groups: list[list[tuple[int, bool, str]]] = []  # (číslo repliky, prvý riadok repliky, text)
+    cur: list[tuple[int, bool, str]] = []
+    for i, turn in enumerate(turns):
+        lines = srt.wrap_paragraph(turn, width - reserve) or [turn]
+        for k, line in enumerate(lines):
+            if len(cur) >= max_lines or (k == 0 and cur and len(cur) + len(lines) > max_lines):
+                groups.append(cur)
+                cur = []
+            cur.append((i, k == 0, line))
+    if cur:
+        groups.append(cur)
+    out = []
+    for g in groups:
+        several = len({i for i, _, _ in g}) > 1
+        lines = []
+        for n, (i, first, line) in enumerate(g):
+            if mode == "turn":
+                dash = first and (i > 0 or new_turn)
+            else:  # inside: každý hovoriaci v spoločnom titulku dostane pomlčku na svojom prvom riadku
+                dash = several and (first or n == 0)
+            lines.append((DASH if dash else "") + line)
+        out.append(lines)
+    return out
+
+
 def format_cues(raw: list[dict], s: Settings) -> list[Cue]:
-    """Surové titulky od modelu → hotové: veľké písmená pri zvukoch, označenie piesne, limity riadkov, časovanie."""
+    """Surové titulky od modelu → hotové: veľké písmená pri zvukoch, označenie piesne, pomlčky pri replikách,
+    limity riadkov, časovanie."""
     prefix = i18n.song_prefix(s.song_prefix, s.lang)
     raw = sorted(raw, key=lambda c: (c["start"], c["end"]))
     out: list[Cue] = []
     in_song_until = -1e9
+    last_speaker: str | None = None  # None = nevieme (začiatok, alebo titulok s viacerými hovoriacimi)
     for c in raw:
         kind = c.get("kind") if c.get("kind") in ("speech", "sound", "song") else "speech"
         text = re.sub(r"[ \t]+", " ", (c.get("text") or "").replace("\r", "")).strip()
@@ -205,7 +254,16 @@ def format_cues(raw: list[dict], s: Settings) -> list[Cue]:
             in_song_until = c["end"]
             if first and s.song_mark and prefix and not text.upper().startswith(prefix.strip().upper()):
                 text = prefix + text
-        groups = layout_groups(text, max_chars, max_lines)
+        if kind == "speech" and s.dash_mode in ("inside", "turn"):
+            turns = split_turns(text)
+            speaker = (c.get("speaker") or "").strip().casefold()
+            new_turn = last_speaker is None or not speaker or speaker != last_speaker
+            groups = speech_groups(turns, new_turn, s.dash_mode, max_chars, max_lines)
+            last_speaker = speaker if len(turns) == 1 and speaker else None
+        else:
+            if kind == "speech":  # pomlčky vypnuté: odstrániť aj tie, ktoré napísal model
+                text = "\n".join(split_turns(text))
+            groups = layout_groups(text, max_chars, max_lines)
         total = sum(len(" ".join(g)) for g in groups) or 1
         t0, dur = c["start"], max(0.1, c["end"] - c["start"])
         for g in groups:

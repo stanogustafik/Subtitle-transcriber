@@ -34,6 +34,7 @@ PRESET_DEFAULTS = {
     "max_chars": 34, "max_lines": 2,
     "song_mark": True, "song_prefix": "",        # "" = predvolené podľa jazyka rozhrania
     "song_max_chars": 34, "song_max_lines": 1,
+    "dash_mode": "inside",                       # pomlčka: off | inside (dvaja v titulku) | turn (každá nová replika)
     "min_dur": 1.0, "max_dur": 7.0, "cps": 17.0,
     "model": DEFAULT_MODEL, "effort": "medium", "chunk_seconds": 600,
 }
@@ -106,6 +107,7 @@ def clean_preset(data: dict) -> dict:
             pairs.append({"audio": a, "subs": sub})
     out["pairs"] = pairs or list(PRESET_DEFAULTS["pairs"])
     out["song_mark"] = bool(out["song_mark"])
+    out["dash_mode"] = out["dash_mode"] if out["dash_mode"] in ("off", "inside", "turn") else "inside"
     out["song_prefix"] = str(out["song_prefix"] or "")[:40]
     out["effort"] = out["effort"] if out["effort"] in ("low", "medium", "high") else "medium"
     return out

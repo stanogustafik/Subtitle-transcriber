@@ -18,7 +18,7 @@ from . import store as store_mod
 from .i18n import AppError
 from .pipeline import Settings, transcribe
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 
 MEDIA_TYPES = ("Video and audio (*.mp4;*.mkv;*.mov;*.avi;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac;*.aac)", "All files (*.*)")  # pywebview: názov len z písmen, číslic a medzier, inak dialóg zlyhá
 SRT_TYPES = ("SRT (*.srt)",)
@@ -318,6 +318,7 @@ class Api:
             media=Path(p["media"]), out=Path(p["out"]), lang=lang, pairs=pr["pairs"],
             max_chars=pr["max_chars"], max_lines=pr["max_lines"], song_mark=pr["song_mark"],
             song_prefix=pr["song_prefix"], song_max_chars=pr["song_max_chars"], song_max_lines=pr["song_max_lines"],
+            dash_mode=pr["dash_mode"],
             min_dur=pr["min_dur"], max_dur=pr["max_dur"], cps=pr["cps"],
             characters=(p.get("preset") or {}).get("characters", ""), context=(p.get("preset") or {}).get("context", ""),
             preset=(p.get("preset") or {}).get("name", ""), model=pr["model"], effort=pr["effort"],
