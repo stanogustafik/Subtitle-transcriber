@@ -88,7 +88,8 @@ function numeric(el) {
 function bindFields() {
   $$("[data-f]").forEach(el => {
     el.addEventListener("input", () => {
-      P()[el.dataset.f] = el.type === "checkbox" ? el.checked : el.type === "number" ? numeric(el) : el.value;
+      P()[el.dataset.f] = el.type === "checkbox" ? el.checked
+        : el.type === "number" || "num" in el.dataset ? numeric(el) : el.value;
       scheduleSave(); renderSummary(); renderEstimate();
     });
   });
@@ -96,7 +97,9 @@ function bindFields() {
 function fillFields() {
   $$("[data-f]").forEach(el => {
     const v = P()[el.dataset.f];
-    if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? "";
+    if (el.type === "checkbox") el.checked = !!v;
+    else if ("num" in el.dataset && typeof v === "number") el.value = v.toLocaleString(locale(), { maximumFractionDigits: 2, useGrouping: false });
+    else el.value = v ?? "";
   });
   $("#song-prefix").placeholder = (state.songPrefixes[state.lang] || "").trim();
 }

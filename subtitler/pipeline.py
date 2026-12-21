@@ -48,6 +48,7 @@ class Settings:
     chunk_seconds: float = 600.0
     overlap: float = 10.0
     work_dir: Path | None = None
+    cache_dir: Path | None = None        # hotové úseky (pri zlyhaní sa pri ďalšom spustení nepošlú znova)
     api_key: str = ""
     should_cancel: Callable[[], bool] = lambda: False
     log: Callable[[str], None] = print
@@ -328,11 +329,22 @@ class Transcriber:
         s.log(s.t("log_chunks", n=len(chunks), s=int(s.chunk_seconds), o=int(s.overlap)))
         raw: list[dict] = []
         previous: list[dict] = []
+        cache = self._cache_dir(total)
         for ch in chunks:
             self._check_cancel()
             n = len(chunks)
             s.progress(0.02 + 0.93 * ch.index / n, s.t("st_chunk", i=ch.index + 1, n=n))
             s.log(s.t("log_chunk", i=ch.index + 1, n=n, a=srt.fmt(ch.core_start), b=srt.fmt(min(ch.core_end, total))))
+            done = cache / f"part_{ch.index:03d}.json" if cache else None
+            if done and done.exists():
+                try:
+                    mine = json.loads(done.read_text(encoding="utf-8"))
+                    s.log(s.t("log_cached"))
+                    raw += mine
+                    previous = mine[-4:] or previous
+                    continue
+                except ValueError:
+                    pass
             audio = media.extract_audio(s.media, work / f"part_{ch.index:03d}.mp3", ch.audio_start, ch.audio_len)
             s.log(s.t("log_upload"))
             f = self.gem.upload(audio)
@@ -344,14 +356,36 @@ class Transcriber:
             if s.debug_json:
                 (work / f"part_{ch.index:03d}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             mine = merge_chunk(data.get("cues", []), ch)
+            if done:
+                done.write_text(json.dumps(mine, ensure_ascii=False), encoding="utf-8")
             raw += mine
             previous = mine[-4:] or previous
         self._check_cancel()
         cues = format_cues(raw, s)
         out = srt.write(cues, s.out)
+        if cache:
+            shutil.rmtree(cache, ignore_errors=True)  # hotovo – uložené úseky už netreba
         s.progress(1.0, s.t("st_done"))
         s.log(s.t("log_cues", n=len(cues), path=out))
         return out
+
+    def _cache_dir(self, total: float) -> Path | None:
+        """Priečinok s hotovými úsekmi tohto súboru. Kľúč: súbor (cesta, veľkosť, čas zmeny) a všetko, čo mení
+        odpoveď AI (prompt, model, premýšľanie, delenie). Zmena nastavení = nový prepis."""
+        import hashlib
+
+        s = self.s
+        if not s.cache_dir:
+            return None
+        try:
+            st = Path(s.media).stat()
+            key = json.dumps([str(Path(s.media).resolve()), st.st_size, int(st.st_mtime), round(total, 1), self.system,
+                              s.model, s.effort, s.chunk_seconds, s.overlap], ensure_ascii=False)
+            d = Path(s.cache_dir) / hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+            d.mkdir(parents=True, exist_ok=True)
+            return d
+        except OSError:
+            return None
 
     def _intro(self, ch: media.Chunk, n: int, previous: list[dict]) -> str:
         pre = ch.core_start - ch.audio_start

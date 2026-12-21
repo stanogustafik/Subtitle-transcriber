@@ -337,6 +337,7 @@ class Api:
             chunk_seconds=float(pr["chunk_seconds"]),
             api_key=(st.local.get("google_key") or "").strip(),
             log=self._log, progress=self._progress, should_cancel=lambda: self._cancel,
+            cache_dir=store_mod.user_dir() / "cache",
         )
         estimate, minutes = None, 0.0
         try:
@@ -361,6 +362,8 @@ class Api:
                     "api_key" in low or "api key" in low or "401" in msg or "permission_denied" in low
                     or "unauthenticated" in low):
                 msg = s.t("bad_key")
+            elif any(x in msg for x in backend.RETRY_MARKS):
+                msg += "\n" + s.t("resume_hint")
             with self._lock:
                 self._job.update(state="error", error=msg)
         finally:

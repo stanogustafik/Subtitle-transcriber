@@ -378,3 +378,62 @@ def test_exe_config_allows_blocked_dlls():
     cfg = (root / "build_assets" / "app.exe.config").read_text(encoding="utf-8")
     assert '<loadFromRemoteSources enabled="true"/>' in cfg
     assert "app.exe.config" in (root / "build.py").read_text(encoding="utf-8")
+
+
+class _FakeGem:
+    def __init__(self, fail_at=None):
+        self.calls, self.fail_at = [], fail_at
+
+    def upload(self, path):
+        return path
+
+    def delete(self, f):
+        pass
+
+    def generate(self, system, f, text, schema):
+        i = len(self.calls)
+        self.calls.append(i)
+        if i == self.fail_at:
+            from subtitler.i18n import AppError
+
+            raise AppError("no_credit")
+        return {"cues": [{"start": 12, "end": 14, "kind": "speech", "speaker": "A", "language": "sk",
+                          "text": f"Veta {i}."}]}
+
+
+def _transcriber(tmp_path, monkeypatch, gem):
+    from subtitler import media, pipeline
+
+    src = tmp_path / "relacia.mp4"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(media, "duration", lambda p: 1500.0)
+    monkeypatch.setattr(media, "extract_audio", lambda *a: Path(a[1]))
+    s = pipeline.Settings(media=src, out=tmp_path / "relacia.srt", lang="sk", chunk_seconds=600,
+                          cache_dir=tmp_path / "cache", log=lambda m: None)
+    t = pipeline.Transcriber.__new__(pipeline.Transcriber)
+    t.s, t.gem, t.system = s, gem, pipeline.build_system(s)
+    return t
+
+
+def test_finished_parts_survive_failure_and_are_reused(tmp_path, monkeypatch):
+    """Úsek 3 z 3 zlyhá (došiel kredit): pri ďalšom spustení sa pošle do Gemini len on."""
+    from subtitler.i18n import AppError
+
+    first = _FakeGem(fail_at=2)
+    with pytest.raises(AppError):
+        _transcriber(tmp_path, monkeypatch, first).run()
+    assert first.calls == [0, 1, 2]
+    second = _FakeGem()
+    out = _transcriber(tmp_path, monkeypatch, second).run()
+    assert second.calls == [0]  # len chýbajúci úsek
+    text = out.read_text(encoding="utf-8")
+    assert "Veta 0." in text and "Veta 1." in text
+    assert not any((tmp_path / "cache").iterdir())  # po úspechu sa uložené úseky zmažú
+
+
+def test_out_of_credit_is_not_retried():
+    from subtitler.backend import is_out_of_credit
+
+    assert is_out_of_credit("402 RESOURCE_EXHAUSTED. {'error': {'code': 402, 'message': 'Your prepayment credits are depleted.")
+    assert not is_out_of_credit("429 RESOURCE_EXHAUSTED. Quota exceeded")
+    assert not is_out_of_credit("503 UNAVAILABLE. The model is overloaded.")
