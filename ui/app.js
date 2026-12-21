@@ -339,5 +339,7 @@ async function init() {
   $("#open-file").onclick = () => api("open_path", state.job.output);
   $("#open-folder").onclick = () => api("open_path", state.job.output, true);
   window.addEventListener("beforeunload", saveNow);
+  // záložný režim v prehliadači: server sa ukončí, keď sa karta zatvorí
+  if (!DEV && !(window.pywebview && window.pywebview.api)) { api("ping"); setInterval(() => api("ping"), 5000); }
 }
 document.addEventListener("DOMContentLoaded", init);

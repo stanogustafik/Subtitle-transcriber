@@ -174,3 +174,43 @@ def test_full_pipeline_with_fake_gemini(tmp_path, monkeypatch):
     assert len(calls) == 3 and len(cues) == 3
     assert [round(c.start) for c in cues] == [7, 25, 49]  # časy sa posunuli na čas celého súboru
     assert s.usage.requests == 3
+
+
+def test_fallback_server_serves_api_and_ui(tmp_path, monkeypatch):
+    import json
+    import threading
+    import urllib.request
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    from subtitler import server
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
+    api = Api()
+    state = {"ping": 0.0}
+    ui = Path(__file__).resolve().parent.parent / "ui"
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), partial(server.make_handler(api, state, False), directory=str(ui)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def post(name, *args):
+        req = urllib.request.Request(f"{base}/api/{name}", data=json.dumps(args).encode(), method="POST")
+        return json.loads(urllib.request.urlopen(req).read())
+
+    try:
+        assert post("ping") is True and state["ping"] > 0
+        st = post("get_state")
+        assert st["preset"]["max_chars"] == 34 and st["desktop"] is False
+        assert b"Subtitle Transcriber" in urllib.request.urlopen(base + "/index.html").read()
+        with pytest.raises(Exception):
+            post("pick_file")  # dialógy sú vypnuté, keď ich server nepovolil
+    finally:
+        httpd.shutdown()
+
+
+def test_dialog_without_window_or_tk_returns_none(tmp_path, monkeypatch):
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
+    assert Api()._dialog("open") is None

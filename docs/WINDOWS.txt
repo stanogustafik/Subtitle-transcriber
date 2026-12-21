@@ -15,4 +15,9 @@ Ak Windows program zablokuje:
   blokuje všetky nepodpísané programy. Vypnúť ju možno v Zabezpečení Windows -> Ovládanie
   aplikácií a prehliadača. Program nie je digitálne podpísaný.
 
+Ak sa okno programu nedá otvoriť (chyba pythonnet / .NET), aplikácia sa automaticky otvorí
+v predvolenom internetovom prehliadači (adresa 127.0.0.1, nič nejde von z počítača). Po zatvorení karty
+sa program sám ukončí. Podrobnosti o chybe okna sú v %APPDATA%\SubtitleTranscriber\window-error.txt.
+Režim v prehliadači možno vynútiť: SubtitleTranscriber.exe --browser
+
 Kľúč Gemini API zadáte v Nastaveniach. Ukladá sa len na tomto počítači.
