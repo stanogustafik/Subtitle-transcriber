@@ -51,6 +51,10 @@ function Invoke-Smoke([string]$name, [string[]]$extra) {
 }
 
 $okWindow = Invoke-Smoke "okno" @()
+# Ako v C:\Program Files bez práv správcu: značky sa nedajú odstrániť, okno musí naštartovať aj tak (exe.config)
+$env:SUBTITLER_NO_UNBLOCK = "1"
+$okLocked = Invoke-Smoke "okno-bez-odblokovania" @()
+Remove-Item Env:SUBTITLER_NO_UNBLOCK
 $okBrowser = Invoke-Smoke "prehliadac" @("--browser")
-if (-not ($okWindow -and $okBrowser)) { exit 1 }
+if (-not ($okWindow -and $okLocked -and $okBrowser)) { exit 1 }
 Write-Host "Skúška prešla: okno aj záložný režim v prehliadači naštartovali."

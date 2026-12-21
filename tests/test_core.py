@@ -370,3 +370,11 @@ def test_window_problem_codes():
     assert desktop.window_problem("", base) in ("unknown",)
     assert desktop.window_problem("", {**base, "app_dir_ascii": False}) == "path"
     assert desktop.window_problem("", {**base, "zone_marked_left": 3}) == "blocked"
+
+
+def test_exe_config_allows_blocked_dlls():
+    """C:\\Program Files: značku Zone.Identifier nemožno odstrániť, .NET musí DLL načítať aj tak."""
+    root = Path(__file__).resolve().parent.parent
+    cfg = (root / "build_assets" / "app.exe.config").read_text(encoding="utf-8")
+    assert '<loadFromRemoteSources enabled="true"/>' in cfg
+    assert "app.exe.config" in (root / "build.py").read_text(encoding="utf-8")

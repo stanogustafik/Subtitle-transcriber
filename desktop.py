@@ -1,4 +1,5 @@
 """Desktopová aplikácia: okno s rozhraním (pywebview). Spustenie: python desktop.py"""
+import os
 import sys
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def unblock_files() -> None:
     """Windows: súbory z rozbaleného ZIPu stiahnutého z internetu majú značku Zone.Identifier a Windows
     môže odmietnuť načítať ich DLL (pythonnet -> "Failed to resolve Python.Runtime.Loader.Initialize").
     Značku odstránime (rovnako ako „Odblokovať“ vo Vlastnostiach), skôr než sa okno spustí."""
-    if sys.platform != "win32":
+    if sys.platform != "win32" or os.environ.get("SUBTITLER_NO_UNBLOCK"):  # premenná len pre skúšku v CI
         return
     for base in {ROOT, Path(sys.executable).parent}:
         try:

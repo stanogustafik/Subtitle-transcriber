@@ -32,6 +32,9 @@ if sys.platform == "win32":
     exe = dist / NAME / f"{NAME}.exe"
     subprocess.run([str(exe), "--selftest"], check=True)
     shutil.copy2(ROOT / "docs" / "WINDOWS.txt", dist / NAME / "PRECITAJ_SI.txt")
+    # .NET Framework inak odmietne načítať Python.Runtime.dll so značkou „stiahnuté z internetu“, ak sa značka
+    # nedá odstrániť (napr. v C:\Program Files bez práv správcu) -> okno by nenaštartovalo.
+    shutil.copy2(ROOT / "build_assets" / "app.exe.config", dist / NAME / f"{NAME}.exe.config")
     zip_path = shutil.make_archive(str(dist / f"{NAME}-windows"), "zip", dist, NAME)
     print("Hotovo:", exe, "a", zip_path)
 elif sys.platform == "darwin":
