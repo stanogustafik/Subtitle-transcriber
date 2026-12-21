@@ -44,11 +44,13 @@ def make_handler(api: Api, state: dict, allow_dialogs: bool):
 
 
 def serve(api: Api, ui_dir: Path, port: int = 0, open_browser: bool = False, allow_dialogs: bool = False,
-          auto_exit: bool = False) -> None:
+          auto_exit: bool = False, on_ready=None) -> None:
     state: dict = {"ping": 0.0}
     httpd = ThreadingHTTPServer(("127.0.0.1", port), partial(make_handler(api, state, allow_dialogs), directory=str(ui_dir)))
     url = f"http://127.0.0.1:{httpd.server_address[1]}/index.html"
     print(url + ("" if auto_exit else "?dev=1"), flush=True)
+    if on_ready:
+        on_ready(url)
     if auto_exit:
         def watchdog():
             started = time.time()
