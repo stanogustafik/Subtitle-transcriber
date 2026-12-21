@@ -59,6 +59,49 @@ def bind_drop(window, api) -> None:
     doc.events.drop += DOMEventHandler(on_drop, True, True)
 
 
+def _reg_value(root: str, path: str, name: str):
+    try:
+        import winreg
+
+        with winreg.OpenKey(getattr(winreg, root), path) as k:
+            return winreg.QueryValueEx(k, name)[0]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def diagnostics() -> dict:
+    """Údaje o počítači, ktoré vysvetlia, prečo sa okno neotvorilo (žiadne osobné údaje okrem cesty k aplikácii)."""
+    import platform
+
+    exe = str(Path(sys.executable).parent)
+    d = {"windows": platform.platform(), "app_dir": exe, "app_dir_ascii": exe.isascii(),
+         "dotnet_release": None, "webview2": None, "zone_marked_left": None}
+    if sys.platform == "win32":
+        d["dotnet_release"] = _reg_value("HKEY_LOCAL_MACHINE", r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release")
+        wv = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+        for root, sub in (("HKEY_LOCAL_MACHINE", "WOW6432Node\\"), ("HKEY_LOCAL_MACHINE", ""), ("HKEY_CURRENT_USER", "")):
+            v = _reg_value(root, rf"SOFTWARE\{sub}Microsoft\EdgeUpdate\Clients\{wv}", "pv")
+            if v and v != "0.0.0.0":
+                d["webview2"] = v
+                break
+        d["zone_marked_left"] = sum(1 for f in ROOT.rglob("*.dll") if Path(str(f) + ":Zone.Identifier").exists())
+    return d
+
+
+def window_problem(tb: str, d: dict) -> str:
+    """Krátke vysvetlenie pre používateľa: kód príčiny, ktorý rozhranie preloží."""
+    rel = d.get("dotnet_release")
+    if sys.platform == "win32" and (rel is None or rel < 461808):  # .NET Framework 4.7.2
+        return "dotnet"
+    if d.get("zone_marked_left"):
+        return "blocked"
+    if not d.get("app_dir_ascii"):
+        return "path"
+    if sys.platform == "win32" and not d.get("webview2"):
+        return "webview2"
+    return "unknown"
+
+
 def run_window(api, on_start=None) -> bool:
     """Natívne okno. Vráti False, ak sa nedá spustiť (napr. chýba .NET/pythonnet).
     on_start(window) beží vo vlákne po štarte okna (používa ho --smoketest)."""
@@ -78,11 +121,21 @@ def run_window(api, on_start=None) -> bool:
     except Exception:  # noqa: BLE001
         import traceback
 
-        api._window_error = traceback.format_exc()
+        tb = traceback.format_exc()
+        try:
+            d = diagnostics()
+        except Exception:  # noqa: BLE001
+            d = {}
+        import json
+
+        api._window_error = tb + "\n" + json.dumps(d, ensure_ascii=False, indent=1)
+        api._window_problem = window_problem(tb, d)
         try:
             from subtitler.store import user_dir
 
-            (user_dir() / "window-error.txt").write_text(api._window_error, encoding="utf-8")
+            f = user_dir() / "window-error.txt"
+            f.write_text(api._window_error, encoding="utf-8")
+            api._window_error_file = str(f)
         except Exception:  # noqa: BLE001
             pass
         api._window = None
@@ -90,15 +143,20 @@ def run_window(api, on_start=None) -> bool:
 
 
 def run_browser(api) -> None:
-    """Záložný režim: rozhranie v predvolenom prehliadači na 127.0.0.1, dialógy cez tkinter."""
+    """Záložný režim: rozhranie v predvolenom prehliadači na 127.0.0.1. Dialógy na výber súboru otvára Python
+    (na Windowse natívny dialóg cez comdlg32, inde tkinter), lebo prehliadač cestu k súboru neprezradí."""
+    from subtitler import windialog
     from subtitler.server import serve
 
-    try:
-        import tkinter  # noqa: F401
-
+    if windialog.available():
         api.native_dialogs = True
-    except ImportError:
-        pass
+    else:
+        try:
+            import tkinter  # noqa: F401
+
+            api.native_dialogs = True
+        except ImportError:
+            pass
     serve(api, ROOT / "ui", open_browser=True, allow_dialogs=api.native_dialogs, auto_exit=True)
 
 
@@ -172,13 +230,15 @@ def smoketest(out: Path, browser: bool) -> int:
         unblock_files()
         api = Api()
         if browser:
-            import tkinter  # noqa: F401
             import urllib.request
 
+            from subtitler import windialog
             from subtitler.server import serve
 
+            api.native_dialogs = windialog.available()  # ako run_browser
             ready: list = []
-            threading.Thread(target=serve, args=(api, ROOT / "ui"), kwargs={"on_ready": ready.append},
+            threading.Thread(target=serve, args=(api, ROOT / "ui"),
+                             kwargs={"on_ready": ready.append, "allow_dialogs": api.native_dialogs},
                              daemon=True).start()
             for _ in range(100):
                 if ready:
@@ -191,7 +251,31 @@ def smoketest(out: Path, browser: bool) -> int:
             req = urllib.request.Request(f"{base}/api/get_state", data=b"[]", method="POST")
             state = json.loads(urllib.request.urlopen(req, timeout=30).read())
             assert state["version"] == VERSION, state.get("version")
-            res.update(ok=True, ui=f"v{state['version']}")
+            assert state["desktop"], "v režime prehliadača nie je dostupný výber súboru"
+            res.update(ui=f"v{state['version']}")
+            # „Vybrať“ v prehliadači: Python musí otvoriť natívny dialóg (potom ho zavrieme)
+            got: list = []
+
+            def pick():
+                try:
+                    r = urllib.request.Request(f"{base}/api/pick_file", data=b'["media"]', method="POST")
+                    got.append("done:" + urllib.request.urlopen(r, timeout=60).read().decode())
+                except Exception as e:  # noqa: BLE001
+                    got.append(f"error:{e}")
+
+            threading.Thread(target=pick, daemon=True).start()
+            opened = 0
+            for _ in range(40):
+                time.sleep(0.5)
+                opened = _close_file_dialogs()
+                if opened or got:
+                    break
+            for _ in range(40):
+                if got:
+                    break
+                time.sleep(0.5)
+            res["dialog"] = f"otvorený: {opened}, výsledok: {got[0] if got else 'žiadny'}"
+            res.update(ok=bool(opened) and bool(got) and got[0] == "done:null")
         else:
             def check(window):
                 seen = None

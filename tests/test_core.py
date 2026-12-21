@@ -337,3 +337,36 @@ def test_dash_mode_in_preset_defaults_and_validation():
     assert clean_preset({})["dash_mode"] == "inside"
     assert clean_preset({"dash_mode": "turn"})["dash_mode"] == "turn"
     assert clean_preset({"dash_mode": "nonsense"})["dash_mode"] == "inside"
+
+
+def test_windows_dialog_filter_string():
+    from subtitler import windialog
+    from subtitler.api import MEDIA_TYPES
+
+    f = windialog.filter_string(MEDIA_TYPES)
+    assert f.startswith("Video and audio\0*.mp4;") and f.endswith("All files\0*.*\0\0")
+
+
+def test_browser_mode_gets_native_dialogs_on_windows(tmp_path, monkeypatch):
+    """V Chrome (záložný režim) musí „Vybrať“ fungovať: na Windowse dialóg otvára Python cez comdlg32."""
+    from subtitler import windialog
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
+    monkeypatch.setattr(windialog, "available", lambda: True)
+    calls = []
+    monkeypatch.setattr(windialog, "ask", lambda kind, ft=(), name="": calls.append((kind, name)) or None)
+    api = Api()
+    api.native_dialogs = True
+    assert api.get_state()["desktop"] is True
+    assert api.pick_file("media") is None and api.pick_save("x.srt") is None
+    assert calls == [("open", ""), ("save", "x.srt")]
+
+
+def test_window_problem_codes():
+    import desktop
+
+    base = {"app_dir_ascii": True, "webview2": "120.0", "zone_marked_left": 0, "dotnet_release": 533320}
+    assert desktop.window_problem("", base) in ("unknown",)
+    assert desktop.window_problem("", {**base, "app_dir_ascii": False}) == "path"
+    assert desktop.window_problem("", {**base, "zone_marked_left": 3}) == "blocked"

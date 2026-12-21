@@ -18,7 +18,7 @@ from . import store as store_mod
 from .i18n import AppError
 from .pipeline import Settings, transcribe
 
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 
 MEDIA_TYPES = ("Video and audio (*.mp4;*.mkv;*.mov;*.avi;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac;*.aac)", "All files (*.*)")  # pywebview: názov len z písmen, číslic a medzier, inak dialóg zlyhá
 SRT_TYPES = ("SRT (*.srt)",)
@@ -27,6 +27,9 @@ ZIP_TYPES = ("Preset (*.zip)",)
 
 class Api:
     def __init__(self) -> None:
+        self._window_problem = ""  # záložný režim: prečo sa okno neotvorilo (kód pre rozhranie)
+        self._window_error = ""
+        self._window_error_file = ""
         self._window = None  # nastaví desktop.py (s podčiarkovníkom: pywebview neposiela do JS atribúty začínajúce „_“)
         self.native_dialogs = False  # záložný režim v prehliadači: dialógy cez tkinter
         self.store = store_mod.Store()
@@ -70,7 +73,12 @@ class Api:
             "models": self.models(),
             "desktop": self._window is not None or self.native_dialogs,
             "platform": sys.platform,
+            "window_problem": {"code": self._window_problem, "file": self._window_error_file} if self._window_problem else None,
         }
+
+    def window_error(self) -> str:
+        """Celý technický popis, prečo sa okno neotvorilo (tlačidlo Kopírovať v záložnom režime)."""
+        return self._window_error
 
     def set_ui_lang(self, lang: str) -> dict:
         self.store.save_local(ui_lang=i18n.norm(lang))
@@ -219,6 +227,10 @@ class Api:
             return res if isinstance(res, str) else res[0]
         if not self.native_dialogs:
             return None
+        from . import windialog
+
+        if windialog.available():  # Windows: natívny dialóg bez tkinter (záložný režim v prehliadači)
+            return windialog.ask(kind, file_types, save_filename)
         import tkinter
         from tkinter import filedialog
 

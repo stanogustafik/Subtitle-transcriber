@@ -312,6 +312,23 @@ function bindDrop() {
   });
 }
 
+/* ---------- záložný režim: prečo sa okno neotvorilo ---------- */
+function showWindowProblem(wp) {
+  const box = $("#window-problem");
+  box.hidden = !wp;
+  if (!wp) return;
+  const render = () => {
+    $("#wp-text").textContent = t("wp_" + (wp.code || "unknown"));
+    $("#wp-file").textContent = wp.file ? t("wp_file", { f: wp.file }) : "";
+  };
+  render();
+  showWindowProblem.render = render;
+  $("#wp-copy").onclick = async () => {
+    const text = await api("window_error");
+    try { await navigator.clipboard.writeText(text); toast(t("wp_copied")); } catch (e) { toast(wp.file || String(e)); }
+  };
+}
+
 /* ---------- štart ---------- */
 async function init() {
   applyI18n();  // statické texty hneď, aj keby Python ešte neodpovedal
@@ -321,12 +338,13 @@ async function init() {
     presets: s.presets, preset: s.preset, models: s.models, cur: s.currency, desktop: s.desktop, envKey: s.env_key,
   });
   $("#app-version").textContent = "v" + s.version;
+  showWindowProblem(s.window_problem);
   $("#key").value = s.key;
   bindFields(); applyI18n();
 
   $("#views").onclick = e => e.target.dataset.view && setView(e.target.dataset.view);
   $("#to-settings").onclick = () => setView("settings");
-  $("#ui-lang").onchange = async e => { state.lang = e.target.value; await api("set_ui_lang", state.lang); applyI18n(); };
+  $("#ui-lang").onchange = async e => { state.lang = e.target.value; await api("set_ui_lang", state.lang); applyI18n(); showWindowProblem.render && showWindowProblem.render(); };
   $("#key").oninput = e => api("save_local", { google_key: e.target.value });
   $("#key-toggle").onclick = () => { const k = $("#key"); k.type = k.type === "password" ? "text" : "password"; applyI18n(); };
   $("#currency-seg").onclick = async e => {

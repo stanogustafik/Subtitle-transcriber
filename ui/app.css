@@ -281,3 +281,7 @@ label.inline select { width: auto; }
   font-size: 17px; font-weight: 600; pointer-events: none; }
 #drop-zone.dragging .drop-veil { display: flex; }
 #preset-name { width: 100%; }
+
+/* záložný režim: prečo sa okno neotvorilo */
+.window-problem { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.window-problem .small { margin-top: 4px; opacity: .85; word-break: break-all; }
