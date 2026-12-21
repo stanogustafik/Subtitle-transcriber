@@ -1,5 +1,6 @@
 """Zostavenie aplikácie pre aktuálny systém:
-    Windows -> dist/SubtitleTranscriber.exe        (jeden súbor)
+    Windows -> dist/SubtitleTranscriber-windows.zip (priečinok s .exe; onedir, nie onefile –
+               jednosúborový samorozbaľovací .exe antivírusy a SmartScreen blokujú oveľa častejšie)
     macOS   -> dist/Subtitle Transcriber.app       (+ zip na zdieľanie)
 Spustenie: python build.py   (najprv: pip install -r requirements.txt pyinstaller)"""
 import shutil
@@ -20,7 +21,7 @@ args = [
     "desktop.py",
 ]
 if sys.platform == "win32":
-    args[5:5] = ["--onefile", "--icon", "build_assets/icon.ico"]
+    args[5:5] = ["--onedir", "--noupx", "--icon", "build_assets/icon.ico"]
 elif sys.platform == "darwin":
     args[5:5] = ["--icon", "build_assets/icon.icns", "--osx-bundle-identifier", "app.subtitletranscriber"]
 
@@ -28,9 +29,11 @@ subprocess.run(args, cwd=ROOT, check=True)
 
 dist = ROOT / "dist"
 if sys.platform == "win32":
-    exe = dist / f"{NAME}.exe"
+    exe = dist / NAME / f"{NAME}.exe"
     subprocess.run([str(exe), "--selftest"], check=True)
-    print("Hotovo:", exe)
+    shutil.copy2(ROOT / "docs" / "WINDOWS.txt", dist / NAME / "PRECITAJ_SI.txt")
+    zip_path = shutil.make_archive(str(dist / f"{NAME}-windows"), "zip", dist, NAME)
+    print("Hotovo:", exe, "a", zip_path)
 elif sys.platform == "darwin":
     app = dist / f"{NAME}.app"
     pretty = dist / f"{PRETTY}.app"
