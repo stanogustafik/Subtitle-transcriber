@@ -226,9 +226,10 @@ def _node_with_jsdom():
     return node if ok else None
 
 
-@pytest.mark.parametrize("mode", ["window", "http"])
+@pytest.mark.parametrize("mode", ["window", "early", "http"])
 def test_ui_texts_fill_in_after_pywebviewready(mode):
     """Okno na Windows ostalo bez textov: init bežal skôr, než pywebview pripravil most do Pythonu.
+    Režim early = most existuje skôr, než má metódy (videné na Windows runneri).
     Režim http = záložný režim v prehliadači, kde pywebviewready nepríde a rozhranie musí štartovať hneď."""
     node = _node_with_jsdom()
     if not node:
