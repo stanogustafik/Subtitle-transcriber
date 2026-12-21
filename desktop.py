@@ -50,7 +50,7 @@ def run_window(api) -> bool:
         window = webview.create_window(
             "Subtitle Transcriber", url=str(ROOT / "ui" / "index.html"), js_api=api,
             width=1180, height=860, min_size=(900, 660), background_color="#f4f1ea", text_select=True)
-        api.window = window
+        api._window = window
         webview.start()
         return True
     except Exception:  # noqa: BLE001
@@ -62,7 +62,7 @@ def run_window(api) -> bool:
             (user_dir() / "window-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
         except Exception:  # noqa: BLE001
             pass
-        api.window = None
+        api._window = None
         return False
 
 

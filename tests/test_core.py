@@ -226,13 +226,15 @@ def _node_with_jsdom():
     return node if ok else None
 
 
-def test_ui_texts_fill_in_after_pywebviewready():
-    """Okno na Windows ostalo bez textov: init bežal skôr, než pywebview pripravil most do Pythonu."""
+@pytest.mark.parametrize("mode", ["window", "http"])
+def test_ui_texts_fill_in_after_pywebviewready(mode):
+    """Okno na Windows ostalo bez textov: init bežal skôr, než pywebview pripravil most do Pythonu.
+    Režim http = záložný režim v prehliadači, kde pywebviewready nepríde a rozhranie musí štartovať hneď."""
     node = _node_with_jsdom()
     if not node:
         pytest.skip("node + jsdom nie sú k dispozícii")
     root = Path(__file__).resolve().parent.parent
-    r = subprocess.run([node, str(root / "tests" / "ui_boot.js"), str(root / "ui")], capture_output=True, text=True)
+    r = subprocess.run([node, str(root / "tests" / "ui_boot.js"), str(root / "ui"), mode], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -247,3 +249,12 @@ def test_build_bundles_ui_and_translations():
     js = (root / "ui" / "i18n.js").read_text(encoding="utf-8")
     for lang in ("en:", "sk:", "cs:"):
         assert f"\n  {lang} {{" in js
+
+
+def test_api_does_not_expose_window_to_js(tmp_path, monkeypatch):
+    """pywebview posiela do JS všetky verejné atribúty js_api; objekt okna musí byť skrytý (_window)."""
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
+    api = Api()
+    assert not hasattr(api, "window") and hasattr(api, "_window")

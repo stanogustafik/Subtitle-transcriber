@@ -27,7 +27,7 @@ ZIP_TYPES = ("Preset (*.zip)",)
 
 class Api:
     def __init__(self) -> None:
-        self.window = None  # nastaví desktop.py
+        self._window = None  # nastaví desktop.py (s podčiarkovníkom: pywebview neposiela do JS atribúty začínajúce „_“)
         self.native_dialogs = False  # záložný režim v prehliadači: dialógy cez tkinter
         self.store = store_mod.Store()
         self._lock = threading.Lock()
@@ -68,7 +68,7 @@ class Api:
             "preset": st.load_preset(pid),
             "currency": self._currency(),
             "models": self.models(),
-            "desktop": self.window is not None or self.native_dialogs,
+            "desktop": self._window is not None or self.native_dialogs,
             "platform": sys.platform,
         }
 
@@ -209,11 +209,11 @@ class Api:
     # ---------------- súbory ----------------
     def _dialog(self, kind: str, file_types=(), save_filename=""):
         """kind: "open" | "save". V okne cez pywebview, v záložnom režime cez tkinter."""
-        if self.window is not None:
+        if self._window is not None:
             import webview
 
             k = webview.FileDialog.OPEN if kind == "open" else webview.FileDialog.SAVE
-            res = self.window.create_file_dialog(k, file_types=file_types, save_filename=save_filename)
+            res = self._window.create_file_dialog(k, file_types=file_types, save_filename=save_filename)
             if not res:
                 return None
             return res if isinstance(res, str) else res[0]
