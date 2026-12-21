@@ -36,6 +36,8 @@ class Settings:
     song_prefix: str = ""                # "" = predvolené podľa jazyka rozhrania
     song_max_chars: int = 34
     song_max_lines: int = 1
+    dash_space: bool = True              # „- Text“ alebo „-Text“ (ráta sa do limitu znakov)
+    encoding: str = "ansi"               # SRT: ansi (Windows-1250) | utf-8 | utf-8-bom
     dash_mode: str = "inside"            # pomlčka: "off" | "inside" (dvaja v titulku) | "turn" (každá nová replika)
     min_dur: float = 1.0                 # s
     max_dur: float = 7.0                 # s
@@ -202,12 +204,13 @@ def split_turns(text: str) -> list[str]:
     return [t.strip() for t in turns if t.strip()]
 
 
-def speech_groups(turns: list[str], new_turn: bool, mode: str, max_chars: int, max_lines: int) -> list[list[str]]:
+def speech_groups(turns: list[str], new_turn: bool, mode: str, max_chars: int, max_lines: int,
+                  dash: str = DASH) -> list[list[str]]:
     """Repliky → titulky (skupiny riadkov). Pomlčka sa ráta do limitu znakov na riadok.
     new_turn: prvá replika je začiatok novej repliky (iný hovoriaci než v predošlom titulku).
     mode "turn": pomlčka na začiatku každej novej repliky; "inside": len keď sú v jednom titulku dve repliky."""
     width, max_lines = max(10, int(max_chars)), max(1, int(max_lines))
-    reserve = len(DASH)  # miesto na pomlčku si nechávame vždy, aby sa riadok po jej pridaní nepredĺžil
+    reserve = len(dash)  # miesto na pomlčku si nechávame vždy, aby sa riadok po jej pridaní nepredĺžil
     groups: list[list[tuple[int, bool, str]]] = []  # (číslo repliky, prvý riadok repliky, text)
     cur: list[tuple[int, bool, str]] = []
     for i, turn in enumerate(turns):
@@ -225,10 +228,10 @@ def speech_groups(turns: list[str], new_turn: bool, mode: str, max_chars: int, m
         lines = []
         for n, (i, first, line) in enumerate(g):
             if mode == "turn":
-                dash = first and (i > 0 or new_turn)
+                put = first and (i > 0 or new_turn)
             else:  # inside: každý hovoriaci v spoločnom titulku dostane pomlčku na svojom prvom riadku
-                dash = several and (first or n == 0)
-            lines.append((DASH if dash else "") + line)
+                put = several and (first or n == 0)
+            lines.append((dash if put else "") + line)
         out.append(lines)
     return out
 
@@ -259,7 +262,7 @@ def format_cues(raw: list[dict], s: Settings) -> list[Cue]:
             turns = split_turns(text)
             speaker = (c.get("speaker") or "").strip().casefold()
             new_turn = last_speaker is None or not speaker or speaker != last_speaker
-            groups = speech_groups(turns, new_turn, s.dash_mode, max_chars, max_lines)
+            groups = speech_groups(turns, new_turn, s.dash_mode, max_chars, max_lines, DASH if s.dash_space else "-")
             last_speaker = speaker if len(turns) == 1 and speaker else None
         else:
             if kind == "speech":  # pomlčky vypnuté: odstrániť aj tie, ktoré napísal model
@@ -369,7 +372,9 @@ class Transcriber:
             raise
         self._check_cancel()
         cues = format_cues(raw, s)
-        out = srt.write(cues, s.out)
+        out, bad = srt.write(cues, s.out, s.encoding)
+        if bad:
+            s.log(s.t("log_replaced", n=len(bad), chars=" ".join(sorted(set(bad)))[:60]))
         if cache:
             shutil.rmtree(cache, ignore_errors=True)  # hotovo – uložené úseky už netreba
         s.progress(1.0, s.t("st_done"))
@@ -382,7 +387,7 @@ class Transcriber:
         try:
             out = Path(s.out)
             path = out.with_name(f"{out.stem}.{s.t('partial_suffix')}{out.suffix or '.srt'}")
-            srt.write(format_cues(raw, s), path)
+            srt.write(format_cues(raw, s), path, s.encoding)
             s.log(s.t("log_partial", path=path))
             return path
         except Exception:  # noqa: BLE001 – záchrana nesmie zakryť pôvodnú chybu

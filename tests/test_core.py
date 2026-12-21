@@ -93,7 +93,7 @@ def test_merge_chunk_offsets_and_dedup():
 
 def test_srt_roundtrip(tmp_path):
     cues = [srt.Cue(1.5, 3.25, "Ahoj\nsvet"), srt.Cue(4, 5, "- Áno\n- Nie")]
-    p = srt.write(cues, tmp_path / "a.srt")
+    p, _ = srt.write(cues, tmp_path / "a.srt")
     back = srt.parse(p)
     assert [(c.start, c.end, c.text) for c in back] == [(1.5, 3.25, "Ahoj\nsvet"), (4, 5, "- Áno\n- Nie")]
     assert srt.ts(3661.5) == "01:01:01,500"
@@ -439,3 +439,28 @@ def test_out_of_credit_is_not_retried():
     assert is_out_of_credit("402 RESOURCE_EXHAUSTED. {'error': {'code': 402, 'message': 'Your prepayment credits are depleted.")
     assert not is_out_of_credit("429 RESOURCE_EXHAUSTED. Quota exceeded")
     assert not is_out_of_credit("503 UNAVAILABLE. The model is overloaded.")
+
+
+def test_srt_ansi_windows_1250_with_replacements(tmp_path):
+    cues = [srt.Cue(0, 1, "Žltý kôň úpel ďábelské ódy – „áno“…"), srt.Cue(1, 2, "♪ Pieseň ♪ ①")]
+    p, bad = srt.write(cues, tmp_path / "a.srt", "ansi")
+    raw = p.read_bytes()
+    text = raw.decode("cp1250")
+    assert "Žltý kôň úpel ďábelské ódy – „áno“…" in text and "\r\n" in raw.decode("cp1250")
+    assert "# Pieseň # 1" in text and set(bad) == {"♪", "①"}
+    assert srt.parse(p)[0].text.startswith("Žltý")  # SRT editor aj aplikácia ho prečítajú
+    p2, _ = srt.write(cues, tmp_path / "b.srt", "utf-8-bom")
+    assert p2.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_dash_without_space():
+    out = _cues("turn", [_sp(0, "Jana", "Ahoj."), _sp(2, "Pavol", "Čau.")], dash_space=False)
+    assert out == ["-Ahoj.", "-Čau."]
+
+
+def test_new_preset_fields_defaults():
+    from subtitler.store import clean_preset
+
+    c = clean_preset({})
+    assert c["srt_encoding"] == "ansi" and c["dash_space"] is True
+    assert clean_preset({"srt_encoding": "latin9"})["srt_encoding"] == "ansi"

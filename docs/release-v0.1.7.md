@@ -1,8 +1,12 @@
-## Subtitle Transcriber v0.1.6 (predbežná verzia)
+## Subtitle Transcriber v0.1.7 (predbežná verzia)
+
+Obsahuje aj všetky zmeny pripravené pre v0.1.6, ktorá samostatne nevyšla.
 
 Oprava pre počítače, kde sa okno aplikácie neotvorí a aplikácia beží v prehliadači.
 
 ### Čo je nové
+- **Kódovanie SRT:** predvolene ANSI (Windows-1250), ako ho čakajú bežné SRT editory pre slovenčinu a češtinu. V Nastaveniach → Veľkosť titulkov sa dá zvoliť UTF-8 alebo UTF-8 s BOM. Znaky, ktoré ANSI nemá (napr. ♪), sa nahradia podobným znakom a záznam na to upozorní.
+- **Pomlčka s medzerou alebo bez:** voľba „Medzera za pomlčkou“ („- Text“ / „-Text“); do limitu znakov sa ráta podľa voľby.
 - **Okno sa otvorí aj v C:\Program Files.** Windows tam aplikácii nedovolí odblokovať súbory stiahnuté z internetu a .NET potom odmietol načítať knižnicu okna. Aplikácia má teraz nastavenie, ktoré to povolí.
 - **Vybrať** a **Zmeniť** fungujú aj v prehliadači: otvorí sa bežné okno Windows na výber súboru.
 - Keď sa okno nedá otvoriť, aplikácia hore vysvetlí prečo a čo s tým (napr. doinštalovať .NET Framework, presunúť priečinok bez diakritiky). Tlačidlo **Kopírovať podrobnosti** skopíruje technický popis na poslanie.

@@ -70,10 +70,36 @@ def to_srt(cues: list[Cue]) -> str:
     return "\n".join(out)
 
 
-def write(cues: list[Cue], path: str | Path) -> Path:
+ENCODINGS = {"ansi": "cp1250", "utf-8": "utf-8", "utf-8-bom": "utf-8-sig"}  # ANSI = Windows-1250 (SK/CS)
+_FALLBACK = {"\u2212": "-", "\u2010": "-", "\u2011": "-", "\u00a0": " ", "\u202f": " ", "\u2009": " ", "\u2032": "'",
+             "\u2033": '"', "\u2026": "...", "\u266a": "#", "\u266b": "#"}
+
+
+def encode_text(text: str, encoding: str = "ansi") -> tuple[bytes, list[str]]:
+    """Text -> bajty v zvolenom kódovaní. Znaky, ktoré ANSI (Windows-1250) nemá, sa nahradia podobným znakom
+    (bez diakritiky, prípadne „?“). Vráti aj zoznam nahradených znakov (na upozornenie)."""
+    import unicodedata
+
+    enc = ENCODINGS.get(encoding, encoding)
+    out, bad = [], []
+    for ch in text:
+        try:
+            out.append(ch.encode(enc))
+            continue
+        except UnicodeEncodeError:
+            pass
+        bad.append(ch)
+        alt = _FALLBACK.get(ch) or unicodedata.normalize("NFKD", ch).encode(enc, "ignore").decode(enc) or "?"
+        out.append(alt.encode(enc, "replace"))
+    return b"".join(out), bad
+
+
+def write(cues: list[Cue], path: str | Path, encoding: str = "utf-8") -> tuple[Path, list[str]]:
+    """Zapíše SRT (riadky CRLF ako bežné SRT editory na Windowse). Vráti cestu a nahradené znaky."""
     path = Path(path)
-    path.write_text(to_srt(cues), encoding="utf-8")
-    return path
+    data, bad = encode_text(to_srt(cues).replace("\r\n", "\n").replace("\n", "\r\n"), encoding)
+    path.write_bytes(data)
+    return path, bad
 
 
 # ---------------------------------------------------------------- rozloženie riadkov
