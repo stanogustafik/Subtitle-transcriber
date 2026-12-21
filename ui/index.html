@@ -47,9 +47,10 @@
 <!-- ============ PRÁCA ============ -->
 <main class="layout" id="view-work">
   <div class="col">
-    <section class="card">
+    <section class="card" id="drop-zone">
+      <div class="drop-veil" data-i18n="drop_here"></div>
       <div class="card-head"><span class="step">1</span><h2 data-i18n="file"></h2></div>
-      <div class="file-row" id="file-row">
+      <div class="file-row" id="file-row" data-i18n-title="drop_hint">
         <div class="file-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h12v12H4zM16 10l5-3v10l-5-3"/></svg></div>
         <div class="file-text">
           <div class="file-label" data-i18n="file_label"></div>
@@ -113,6 +114,11 @@
           </div>
         </div>
       </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="project_name"></h2></div>
+      <input id="preset-name" data-f="name" autocomplete="off" spellcheck="false">
+      <p class="hint" data-i18n="project_name_hint"></p>
     </section>
     <section class="card">
       <div class="card-head"><h2 data-i18n="s_languages"></h2></div>

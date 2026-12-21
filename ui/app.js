@@ -281,7 +281,7 @@ async function presetAction(act) {
   } else if (act === "rename") {
     const n = await ask(t("ask_rename"), P().name); if (!n) return;
     const r = await api("rename_preset", P().id, n); if (!r.ok) return toast(r.error);
-    P().name = n; state.presets = r.presets; fillPresets();
+    P().name = n; $("#preset-name").value = n; state.presets = r.presets; fillPresets();
   } else if (act === "delete") {
     const ok = await ask(t("confirm_delete", { n: P().name }), "", true); if (ok === null) return;
     const r = await api("delete_preset", P().id); loadPreset(r.preset, r.presets);
@@ -292,6 +292,24 @@ async function presetAction(act) {
     const r = await api("import_preset", DEV ? ((await ask("ZIP")) || "") : "");
     if (r.ok) loadPreset(r.preset, r.presets); else if (r.error) toast(r.error);
   }
+}
+
+/* ---------- drag & drop ---------- */
+// V okne cestu súboru zistí Python (desktop.py, bind_drop) a zavolá window.onFileDropped.
+// Tu sa len zvýrazní karta a zabráni sa tomu, aby okno pretiahnutý súbor otvorilo namiesto aplikácie.
+window.onFileDropped = info => { $("#drop-zone").classList.remove("dragging"); if (info) setFile(info); };
+function bindDrop() {
+  const zone = $("#drop-zone");
+  let depth = 0;
+  const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  document.addEventListener("dragenter", e => { if (hasFiles(e)) { depth++; zone.classList.add("dragging"); } });
+  document.addEventListener("dragleave", e => { if (hasFiles(e) && --depth <= 0) { depth = 0; zone.classList.remove("dragging"); } });
+  document.addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener("drop", e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); depth = 0; zone.classList.remove("dragging");
+    if (!(window.pywebview && window.pywebview.api) || DEV) toast(t("drop_browser"));
+  });
 }
 
 /* ---------- štart ---------- */
@@ -328,13 +346,19 @@ async function init() {
   document.addEventListener("click", () => ($("#preset-menu").hidden = true));
   $("#preset-menu").onclick = e => e.target.dataset.act && presetAction(e.target.dataset.act);
 
-  $("#pick-media").onclick = async () => { if (!state.desktop) return; const i = await api("pick_file", "media"); if (i) setFile(i); };
+  $("#pick-media").onclick = async () => {
+    if (!state.desktop) return;
+    try { const i = await api("pick_file", "media"); if (i) setFile(i); } catch (e) { toast(String(e && e.message || e)); }
+  };
+  bindDrop();
   $("#media-path-ok").onclick = async () => setFile(await api("file_info", $("#media-path").value.trim()));
   $("#out-path").oninput = e => { state.out = e.target.value; renderFile(); };
   $("#pick-out").onclick = async () => {
     if (!state.desktop) return;
     const name = state.out ? state.out.split(/[\\/]/).pop() : "subtitles.srt";
-    const p = await api("pick_save", name); if (p) { state.out = p.toLowerCase().endsWith(".srt") ? p : p + ".srt"; renderFile(); }
+    let p = null;
+    try { p = await api("pick_save", name); } catch (e) { return toast(String(e && e.message || e)); }
+    if (p) { state.out = p.toLowerCase().endsWith(".srt") ? p : p + ".srt"; renderFile(); }
   };
   $("#start").onclick = start;
   $("#cancel").onclick = () => { $("#cancel").disabled = true; api("cancel"); };

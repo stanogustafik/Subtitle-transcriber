@@ -259,3 +259,34 @@ def test_api_does_not_expose_window_to_js(tmp_path, monkeypatch):
     monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
     api = Api()
     assert not hasattr(api, "window") and hasattr(api, "_window")
+
+
+def test_file_dialog_filters_are_valid_for_pywebview():
+    """„Vybrať“ neotváralo dialóg: pywebview odmietol filter „Video / Audio (…)“ (lomka v názve)."""
+    util = pytest.importorskip("webview.util")
+    from subtitler import api as api_mod
+
+    for ft in api_mod.MEDIA_TYPES + api_mod.SRT_TYPES + api_mod.ZIP_TYPES:
+        util.parse_file_type(ft)  # vyhodí ValueError pri neplatnom filtri
+
+
+def test_drop_info_reads_full_path(tmp_path, monkeypatch):
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path / "home"))
+    video = tmp_path / "relacia.mp4"
+    video.write_bytes(b"x")
+    api = Api()
+    assert api._drop_info({}) is None
+    assert api._drop_info({"dataTransfer": {"files": [{"name": "relacia.mp4"}]}}) is None
+    info = api._drop_info({"dataTransfer": {"files": [{"name": "relacia.mp4", "pywebviewFullPath": str(video)}]}})
+    assert info["name"] == "relacia.mp4" and info["out"].endswith("relacia.srt")
+
+
+def test_ui_project_name_and_drop():
+    node = _node_with_jsdom()
+    if not node:
+        pytest.skip("node + jsdom nie sú k dispozícii")
+    root = Path(__file__).resolve().parent.parent
+    r = subprocess.run([node, str(root / "tests" / "ui_features.js"), str(root / "ui")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr

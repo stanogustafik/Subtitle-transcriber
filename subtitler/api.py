@@ -18,9 +18,9 @@ from . import store as store_mod
 from .i18n import AppError
 from .pipeline import Settings, transcribe
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 
-MEDIA_TYPES = ("Video / Audio (*.mp4;*.mkv;*.mov;*.avi;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac;*.aac)", "All files (*.*)")
+MEDIA_TYPES = ("Video and audio (*.mp4;*.mkv;*.mov;*.avi;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac;*.aac)", "All files (*.*)")  # pywebview: názov len z písmen, číslic a medzier, inak dialóg zlyhá
 SRT_TYPES = ("SRT (*.srt)",)
 ZIP_TYPES = ("Preset (*.zip)",)
 
@@ -244,6 +244,12 @@ class Api:
 
     def pick_save(self, suggested: str):
         return self._dialog("save", SRT_TYPES, save_filename=suggested)
+
+    def _drop_info(self, event: dict):
+        """Súbor pretiahnutý do okna (udalosť drop z pywebview, plná cesta v pywebviewFullPath)."""
+        files = ((event or {}).get("dataTransfer") or {}).get("files") or []
+        paths = [f.get("pywebviewFullPath") for f in files if isinstance(f, dict) and f.get("pywebviewFullPath")]
+        return self.file_info(paths[0]) if paths else None
 
     def ping(self) -> bool:
         """Záložný režim v prehliadači: okno dáva vedieť, že žije (server sa po zatvorení ukončí)."""
