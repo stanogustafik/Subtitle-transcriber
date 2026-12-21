@@ -64,11 +64,17 @@ jobs:
         with:
           name: SubtitleTranscriber-windows
           path: release
-      - name: Vytvoriť predbežné vydanie (pre-release)
+      - name: Zdroje so spúšťačom run_windows.bat (bez .exe)
+        run: git archive --format=zip --prefix=SubtitleTranscriber-zdroje/ -o release/SubtitleTranscriber-zdroje.zip "$GITHUB_SHA"
+      - name: Vytvoriť predbežné vydanie (pre-release) alebo doplniť súbory
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          TAG="${GITHUB_REF_NAME#release/}";
-          gh release create "$TAG" release/SubtitleTranscriber-windows.zip --target "$GITHUB_SHA"
-          --prerelease --title "Subtitle Transcriber $TAG"
-          --notes-file "docs/release-$TAG.md"
+        run: |
+          TAG="${GITHUB_REF_NAME#release/}"
+          FILES="release/SubtitleTranscriber-windows.zip release/SubtitleTranscriber-zdroje.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+          else
+            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --prerelease \
+              --title "Subtitle Transcriber $TAG" --notes-file "docs/release-$TAG.md"
+          fi
