@@ -18,7 +18,7 @@ from . import store as store_mod
 from .i18n import AppError
 from .pipeline import Settings, transcribe
 
-VERSION = "0.1"
+VERSION = "0.1.3"
 
 MEDIA_TYPES = ("Video / Audio (*.mp4;*.mkv;*.mov;*.avi;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac;*.aac)", "All files (*.*)")
 SRT_TYPES = ("SRT (*.srt)",)
@@ -27,7 +27,8 @@ ZIP_TYPES = ("Preset (*.zip)",)
 
 class Api:
     def __init__(self) -> None:
-        self.window = None  # nastaví desktop.py
+        self._window = None  # nastaví desktop.py (s podčiarkovníkom: pywebview neposiela do JS atribúty začínajúce „_“)
+        self.native_dialogs = False  # záložný režim v prehliadači: dialógy cez tkinter
         self.store = store_mod.Store()
         self._lock = threading.Lock()
         self._job: dict = self._empty_job()
@@ -67,7 +68,7 @@ class Api:
             "preset": st.load_preset(pid),
             "currency": self._currency(),
             "models": self.models(),
-            "desktop": self.window is not None,
+            "desktop": self._window is not None or self.native_dialogs,
             "platform": sys.platform,
         }
 
@@ -127,10 +128,8 @@ class Api:
 
     def export_preset(self, pid: str, target: str = "") -> dict:
         if not target:
-            import webview
-
             name = store_mod.slugify(self.store.load_preset(pid)["name"]) + "_preset.zip"
-            target = self._dialog(webview.FileDialog.SAVE, ZIP_TYPES, save_filename=name)
+            target = self._dialog("save", ZIP_TYPES, save_filename=name)
             if not target:
                 return {"ok": False}
         if not target.lower().endswith(".zip"):
@@ -140,9 +139,7 @@ class Api:
 
     def import_preset(self, source: str = "") -> dict:
         if not source:
-            import webview
-
-            source = self._dialog(webview.FileDialog.OPEN, ZIP_TYPES)
+            source = self._dialog("open", ZIP_TYPES)
             if not source:
                 return {"ok": False}
         try:
@@ -210,24 +207,47 @@ class Api:
         return out
 
     # ---------------- súbory ----------------
-    def _dialog(self, kind, file_types=(), save_filename=""):
-        if self.window is None:
+    def _dialog(self, kind: str, file_types=(), save_filename=""):
+        """kind: "open" | "save". V okne cez pywebview, v záložnom režime cez tkinter."""
+        if self._window is not None:
+            import webview
+
+            k = webview.FileDialog.OPEN if kind == "open" else webview.FileDialog.SAVE
+            res = self._window.create_file_dialog(k, file_types=file_types, save_filename=save_filename)
+            if not res:
+                return None
+            return res if isinstance(res, str) else res[0]
+        if not self.native_dialogs:
             return None
-        res = self.window.create_file_dialog(kind, file_types=file_types, save_filename=save_filename)
-        if not res:
-            return None
-        return res if isinstance(res, str) else res[0]
+        import tkinter
+        from tkinter import filedialog
+
+        types = []
+        for ft in file_types:  # "Názov (*.a;*.b)" -> ("Názov", "*.a *.b")
+            name, _, pat = ft.partition("(")
+            types.append((name.strip() or "Files", pat.rstrip(")").replace(";", " ") or "*.*"))
+        root = tkinter.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            if kind == "open":
+                res = filedialog.askopenfilename(filetypes=types or None)
+            else:
+                res = filedialog.asksaveasfilename(initialfile=save_filename, filetypes=types or None)
+        finally:
+            root.destroy()
+        return res or None
 
     def pick_file(self, what: str = "media"):
-        import webview
-
-        path = self._dialog(webview.FileDialog.OPEN, MEDIA_TYPES)
+        path = self._dialog("open", MEDIA_TYPES)
         return self.file_info(path) if path else None
 
     def pick_save(self, suggested: str):
-        import webview
+        return self._dialog("save", SRT_TYPES, save_filename=suggested)
 
-        return self._dialog(webview.FileDialog.SAVE, SRT_TYPES, save_filename=suggested)
+    def ping(self) -> bool:
+        """Záložný režim v prehliadači: okno dáva vedieť, že žije (server sa po zatvorení ukončí)."""
+        return True
 
     def file_info(self, path: str) -> dict:
         """Údaje o vybranom súbore. Len čísla – rozhranie ich opíše vo svojom jazyku."""

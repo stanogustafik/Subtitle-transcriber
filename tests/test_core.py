@@ -174,3 +174,88 @@ def test_full_pipeline_with_fake_gemini(tmp_path, monkeypatch):
     assert len(calls) == 3 and len(cues) == 3
     assert [round(c.start) for c in cues] == [7, 25, 49]  # časy sa posunuli na čas celého súboru
     assert s.usage.requests == 3
+
+
+def test_fallback_server_serves_api_and_ui(tmp_path, monkeypatch):
+    import json
+    import threading
+    import urllib.request
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    from subtitler import server
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
+    api = Api()
+    state = {"ping": 0.0}
+    ui = Path(__file__).resolve().parent.parent / "ui"
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), partial(server.make_handler(api, state, False), directory=str(ui)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def post(name, *args):
+        req = urllib.request.Request(f"{base}/api/{name}", data=json.dumps(args).encode(), method="POST")
+        return json.loads(urllib.request.urlopen(req).read())
+
+    try:
+        assert post("ping") is True and state["ping"] > 0
+        st = post("get_state")
+        assert st["preset"]["max_chars"] == 34 and st["desktop"] is False
+        assert b"Subtitle Transcriber" in urllib.request.urlopen(base + "/index.html").read()
+        with pytest.raises(Exception):
+            post("pick_file")  # dialógy sú vypnuté, keď ich server nepovolil
+    finally:
+        httpd.shutdown()
+
+
+def test_dialog_without_window_or_tk_returns_none(tmp_path, monkeypatch):
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
+    assert Api()._dialog("open") is None
+
+
+def _node_with_jsdom():
+    import shutil as sh
+
+    node = sh.which("node")
+    if not node:
+        return None
+    ok = subprocess.run([node, "-e", "require('jsdom')"], capture_output=True).returncode == 0
+    return node if ok else None
+
+
+@pytest.mark.parametrize("mode", ["window", "early", "http"])
+def test_ui_texts_fill_in_after_pywebviewready(mode):
+    """Okno na Windows ostalo bez textov: init bežal skôr, než pywebview pripravil most do Pythonu.
+    Režim early = most existuje skôr, než má metódy (videné na Windows runneri).
+    Režim http = záložný režim v prehliadači, kde pywebviewready nepríde a rozhranie musí štartovať hneď."""
+    node = _node_with_jsdom()
+    if not node:
+        pytest.skip("node + jsdom nie sú k dispozícii")
+    root = Path(__file__).resolve().parent.parent
+    r = subprocess.run([node, str(root / "tests" / "ui_boot.js"), str(root / "ui"), mode], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_build_bundles_ui_and_translations():
+    root = Path(__file__).resolve().parent.parent
+    build = (root / "build.py").read_text(encoding="utf-8")
+    assert '"ui' in build and '"config' in build  # --add-data ui a config (prompty)
+    for f in ("index.html", "app.js", "i18n.js", "app.css"):
+        assert (root / "ui" / f).exists()
+    html = (root / "ui" / "index.html").read_text(encoding="utf-8")
+    assert 'src="i18n.js"' in html and 'src="app.js"' in html
+    js = (root / "ui" / "i18n.js").read_text(encoding="utf-8")
+    for lang in ("en:", "sk:", "cs:"):
+        assert f"\n  {lang} {{" in js
+
+
+def test_api_does_not_expose_window_to_js(tmp_path, monkeypatch):
+    """pywebview posiela do JS všetky verejné atribúty js_api; objekt okna musí byť skrytý (_window)."""
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
+    api = Api()
+    assert not hasattr(api, "window") and hasattr(api, "_window")
