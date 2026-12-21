@@ -29,4 +29,4 @@ python desktop.py                 # okno
 python devserver.py               # rozhranie v prehliadači: http://127.0.0.1:8765/index.html?dev=1
 python build.py                   # .exe / .app (potrebuje pyinstaller)
 ```
-Windows `.exe` sa zostaví cez GitHub Actions (artefakt `SubtitleTranscriber-windows`).
+Windows: stiahnite `SubtitleTranscriber-windows.zip` z Releases, rozbaľte a spustite `SubtitleTranscriber.exe` (návod v `PRECITAJ_SI.txt`). Ak ho Windows blokuje, spustite `run_windows.bat` (potrebuje Python).

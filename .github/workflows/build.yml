@@ -32,7 +32,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: SubtitleTranscriber-windows
-          path: dist/SubtitleTranscriber.exe
+          path: dist/SubtitleTranscriber-windows.zip
           if-no-files-found: error
 
   build-mac:
@@ -69,6 +69,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           TAG="${GITHUB_REF_NAME#release/}";
-          gh release create "$TAG" release/SubtitleTranscriber.exe --target "$GITHUB_SHA"
+          gh release create "$TAG" release/SubtitleTranscriber-windows.zip --target "$GITHUB_SHA"
           --prerelease --title "Subtitle Transcriber $TAG"
           --notes-file "docs/release-$TAG.md"

@@ -1,0 +1,18 @@
+Subtitle Transcriber pre Windows
+================================
+
+1. Rozbaľte celý ZIP (pravý klik -> Extrahovať všetko) napr. do C:\SubtitleTranscriber
+   alebo na Plochu. Nespúšťajte program priamo z okna ZIPu.
+2. Spustite SubtitleTranscriber.exe.
+
+Ak Windows program zablokuje:
+- Pred rozbalením: pravý klik na ZIP -> Vlastnosti -> dole zaškrtnite "Odblokovať" -> OK.
+- Hlásenie "Windows ochránil váš počítač": Ďalšie informácie -> Spustiť aj tak.
+- Hlásenie "Systém Windows nemôže získať prístup k zadanému súboru": Zabezpečenie Windows ->
+  Ochrana pred vírusmi -> História ochrany: ak je tam SubtitleTranscriber, povoľte ho
+  a priečinok pridajte medzi Vylúčenia.
+- Windows 11 so zapnutou funkciou "Inteligentné ovládanie aplikácií" (Smart App Control)
+  blokuje všetky nepodpísané programy. Vypnúť ju možno v Zabezpečení Windows -> Ovládanie
+  aplikácií a prehliadača. Program nie je digitálne podpísaný.
+
+Kľúč Gemini API zadáte v Nastaveniach. Ukladá sa len na tomto počítači.
