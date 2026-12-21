@@ -330,36 +330,43 @@ class Transcriber:
         raw: list[dict] = []
         previous: list[dict] = []
         cache = self._cache_dir(total)
-        for ch in chunks:
-            self._check_cancel()
-            n = len(chunks)
-            s.progress(0.02 + 0.93 * ch.index / n, s.t("st_chunk", i=ch.index + 1, n=n))
-            s.log(s.t("log_chunk", i=ch.index + 1, n=n, a=srt.fmt(ch.core_start), b=srt.fmt(min(ch.core_end, total))))
-            done = cache / f"part_{ch.index:03d}.json" if cache else None
-            if done and done.exists():
+        try:
+            for ch in chunks:
+                self._check_cancel()
+                n = len(chunks)
+                s.progress(0.02 + 0.93 * ch.index / n, s.t("st_chunk", i=ch.index + 1, n=n))
+                s.log(s.t("log_chunk", i=ch.index + 1, n=n, a=srt.fmt(ch.core_start), b=srt.fmt(min(ch.core_end, total))))
+                done = cache / f"part_{ch.index:03d}.json" if cache else None
+                if done and done.exists():
+                    try:
+                        mine = json.loads(done.read_text(encoding="utf-8"))
+                        s.log(s.t("log_cached"))
+                        raw += mine
+                        previous = mine[-4:] or previous
+                        continue
+                    except ValueError:
+                        pass
+                audio = media.extract_audio(s.media, work / f"part_{ch.index:03d}.mp3", ch.audio_start, ch.audio_len)
+                s.log(s.t("log_upload"))
+                f = self.gem.upload(audio)
                 try:
-                    mine = json.loads(done.read_text(encoding="utf-8"))
-                    s.log(s.t("log_cached"))
-                    raw += mine
-                    previous = mine[-4:] or previous
-                    continue
-                except ValueError:
-                    pass
-            audio = media.extract_audio(s.media, work / f"part_{ch.index:03d}.mp3", ch.audio_start, ch.audio_len)
-            s.log(s.t("log_upload"))
-            f = self.gem.upload(audio)
-            try:
-                data = self.gem.generate(self.system, f, self._intro(ch, n, previous), SCHEMA)
-            finally:
-                self.gem.delete(f)
-                audio.unlink(missing_ok=True)
-            if s.debug_json:
-                (work / f"part_{ch.index:03d}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-            mine = merge_chunk(data.get("cues", []), ch)
-            if done:
-                done.write_text(json.dumps(mine, ensure_ascii=False), encoding="utf-8")
-            raw += mine
-            previous = mine[-4:] or previous
+                    data = self.gem.generate(self.system, f, self._intro(ch, n, previous), SCHEMA)
+                finally:
+                    self.gem.delete(f)
+                    audio.unlink(missing_ok=True)
+                if s.debug_json:
+                    (work / f"part_{ch.index:03d}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+                mine = merge_chunk(data.get("cues", []), ch)
+                if done:
+                    done.write_text(json.dumps(mine, ensure_ascii=False), encoding="utf-8")
+                raw += mine
+                previous = mine[-4:] or previous
+        except BaseException as e:  # chyba alebo zrušenie uprostred: zachrániť, čo je hotové
+            if raw:
+                part = self._write_partial(raw)
+                if part:
+                    e.partial = part  # type: ignore[attr-defined]
+            raise
         self._check_cancel()
         cues = format_cues(raw, s)
         out = srt.write(cues, s.out)
@@ -368,6 +375,18 @@ class Transcriber:
         s.progress(1.0, s.t("st_done"))
         s.log(s.t("log_cues", n=len(cues), path=out))
         return out
+
+    def _write_partial(self, raw: list[dict]) -> Path | None:
+        """Čiastočné SRT z hotových úsekov vedľa cieľového súboru (napr. relacia.CIASTOCNE.srt)."""
+        s = self.s
+        try:
+            out = Path(s.out)
+            path = out.with_name(f"{out.stem}.{s.t('partial_suffix')}{out.suffix or '.srt'}")
+            srt.write(format_cues(raw, s), path)
+            s.log(s.t("log_partial", path=path))
+            return path
+        except Exception:  # noqa: BLE001 – záchrana nesmie zakryť pôvodnú chybu
+            return None
 
     def _cache_dir(self, total: float) -> Path | None:
         """Priečinok s hotovými úsekmi tohto súboru. Kľúč: súbor (cesta, veľkosť, čas zmeny) a všetko, čo mení

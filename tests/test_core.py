@@ -420,9 +420,11 @@ def test_finished_parts_survive_failure_and_are_reused(tmp_path, monkeypatch):
     from subtitler.i18n import AppError
 
     first = _FakeGem(fail_at=2)
-    with pytest.raises(AppError):
+    with pytest.raises(AppError) as err:
         _transcriber(tmp_path, monkeypatch, first).run()
     assert first.calls == [0, 1, 2]
+    partial = tmp_path / "relacia.CIASTOCNE.srt"  # čiastočné SRT z hotových úsekov
+    assert err.value.partial == partial and "Veta 1." in partial.read_text(encoding="utf-8")
     second = _FakeGem()
     out = _transcriber(tmp_path, monkeypatch, second).run()
     assert second.calls == [0]  # len chýbajúci úsek

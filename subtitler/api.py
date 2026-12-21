@@ -351,10 +351,13 @@ class Api:
             status = "done"
             with self._lock:
                 self._job.update(done=True, state="done", output=out, progress=1.0, stage=s.t("st_done"))
-        except InterruptedError:
+        except InterruptedError as e:
             status = "cancelled"
+            msg = s.t("cancelled")
+            if getattr(e, "partial", None):
+                msg += "\n" + s.t("log_partial", path=e.partial)
             with self._lock:
-                self._job.update(state="cancelled", error=s.t("cancelled"))
+                self._job.update(state="cancelled", error=msg)
         except Exception as e:  # noqa: BLE001 – zobrazí sa v okne
             msg = self._err(e)
             low = msg.lower()
@@ -364,6 +367,8 @@ class Api:
                 msg = s.t("bad_key")
             elif any(x in msg for x in backend.RETRY_MARKS):
                 msg += "\n" + s.t("resume_hint")
+            if getattr(e, "partial", None):
+                msg += "\n" + s.t("log_partial", path=e.partial)
             with self._lock:
                 self._job.update(state="error", error=msg)
         finally:
