@@ -290,3 +290,50 @@ def test_ui_project_name_and_drop():
     root = Path(__file__).resolve().parent.parent
     r = subprocess.run([node, str(root / "tests" / "ui_features.js"), str(root / "ui")], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _cues(mode, raw, **kw):
+    from subtitler.pipeline import Settings, format_cues
+
+    s = Settings(media=Path("x.mp4"), out=Path("x.srt"), lang="sk", dash_mode=mode, **kw)
+    return [c.text for c in format_cues(raw, s)]
+
+
+def _sp(t0, speaker, text, kind="speech"):
+    return {"start": t0, "end": t0 + 2, "kind": kind, "speaker": speaker, "language": "sk", "text": text}
+
+
+DIALOG = [_sp(0, "Jana", "Ahoj, Pavol."), _sp(2, "Jana", "Ako sa máš?"), _sp(4, "", "zvonček", "sound"),
+          _sp(5, "Pavol", "Dobre."), _sp(7, "Jana", "- To rada počujem.\n- Ďakujem.")]
+
+
+def test_dash_turn_marks_every_new_speaker():
+    assert _cues("turn", DIALOG) == ["- Ahoj, Pavol.", "Ako sa máš?", "ZVONČEK", "- Dobre.",
+                                     "- To rada počujem.\n- Ďakujem."]
+
+
+def test_dash_inside_only_two_speakers_in_one_subtitle():
+    assert _cues("inside", DIALOG) == ["Ahoj, Pavol.", "Ako sa máš?", "ZVONČEK", "Dobre.",
+                                       "- To rada počujem.\n- Ďakujem."]
+
+
+def test_dash_off_removes_model_dashes():
+    assert _cues("off", DIALOG)[-1] == "To rada počujem.\nĎakujem."
+
+
+def test_dash_counts_towards_line_limit():
+    text = "Toto je dlhšia replika, ktorá sa musí zalomiť presne na hranici."
+    for mode in ("turn", "inside"):
+        out = _cues(mode, [_sp(0, "Jana", text), _sp(3, "Pavol", "- " + text + "\n- Áno.")], max_chars=30, max_lines=2)
+        assert out[0].startswith("- ") if mode == "turn" else True
+        for cue in out:
+            assert all(len(line) <= 30 for line in cue.split("\n")), cue
+            assert len(cue.split("\n")) <= 2
+
+
+def test_dash_mode_in_preset_defaults_and_validation():
+    from subtitler.store import clean_preset
+
+    assert clean_preset({})["dash_mode"] == "inside"
+    assert clean_preset({"dash_mode": "turn"})["dash_mode"] == "turn"
+    assert clean_preset({"dash_mode": "nonsense"})["dash_mode"] == "inside"
