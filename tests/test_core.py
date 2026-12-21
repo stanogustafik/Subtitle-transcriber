@@ -93,7 +93,7 @@ def test_merge_chunk_offsets_and_dedup():
 
 def test_srt_roundtrip(tmp_path):
     cues = [srt.Cue(1.5, 3.25, "Ahoj\nsvet"), srt.Cue(4, 5, "- Áno\n- Nie")]
-    p = srt.write(cues, tmp_path / "a.srt")
+    p, _ = srt.write(cues, tmp_path / "a.srt")
     back = srt.parse(p)
     assert [(c.start, c.end, c.text) for c in back] == [(1.5, 3.25, "Ahoj\nsvet"), (4, 5, "- Áno\n- Nie")]
     assert srt.ts(3661.5) == "01:01:01,500"
@@ -337,3 +337,130 @@ def test_dash_mode_in_preset_defaults_and_validation():
     assert clean_preset({})["dash_mode"] == "inside"
     assert clean_preset({"dash_mode": "turn"})["dash_mode"] == "turn"
     assert clean_preset({"dash_mode": "nonsense"})["dash_mode"] == "inside"
+
+
+def test_windows_dialog_filter_string():
+    from subtitler import windialog
+    from subtitler.api import MEDIA_TYPES
+
+    f = windialog.filter_string(MEDIA_TYPES)
+    assert f.startswith("Video and audio\0*.mp4;") and f.endswith("All files\0*.*\0\0")
+
+
+def test_browser_mode_gets_native_dialogs_on_windows(tmp_path, monkeypatch):
+    """V Chrome (záložný režim) musí „Vybrať“ fungovať: na Windowse dialóg otvára Python cez comdlg32."""
+    from subtitler import windialog
+    from subtitler.api import Api
+
+    monkeypatch.setenv("SUBTITLER_HOME", str(tmp_path))
+    monkeypatch.setattr(windialog, "available", lambda: True)
+    calls = []
+    monkeypatch.setattr(windialog, "ask", lambda kind, ft=(), name="": calls.append((kind, name)) or None)
+    api = Api()
+    api.native_dialogs = True
+    assert api.get_state()["desktop"] is True
+    assert api.pick_file("media") is None and api.pick_save("x.srt") is None
+    assert calls == [("open", ""), ("save", "x.srt")]
+
+
+def test_window_problem_codes():
+    import desktop
+
+    base = {"app_dir_ascii": True, "webview2": "120.0", "zone_marked_left": 0, "dotnet_release": 533320}
+    assert desktop.window_problem("", base) in ("unknown",)
+    assert desktop.window_problem("", {**base, "app_dir_ascii": False}) == "path"
+    assert desktop.window_problem("", {**base, "zone_marked_left": 3}) == "blocked"
+
+
+def test_exe_config_allows_blocked_dlls():
+    """C:\\Program Files: značku Zone.Identifier nemožno odstrániť, .NET musí DLL načítať aj tak."""
+    root = Path(__file__).resolve().parent.parent
+    cfg = (root / "build_assets" / "app.exe.config").read_text(encoding="utf-8")
+    assert '<loadFromRemoteSources enabled="true"/>' in cfg
+    assert "app.exe.config" in (root / "build.py").read_text(encoding="utf-8")
+
+
+class _FakeGem:
+    def __init__(self, fail_at=None):
+        self.calls, self.fail_at = [], fail_at
+
+    def upload(self, path):
+        return path
+
+    def delete(self, f):
+        pass
+
+    def generate(self, system, f, text, schema):
+        i = len(self.calls)
+        self.calls.append(i)
+        if i == self.fail_at:
+            from subtitler.i18n import AppError
+
+            raise AppError("no_credit")
+        return {"cues": [{"start": 12, "end": 14, "kind": "speech", "speaker": "A", "language": "sk",
+                          "text": f"Veta {i}."}]}
+
+
+def _transcriber(tmp_path, monkeypatch, gem):
+    from subtitler import media, pipeline
+
+    src = tmp_path / "relacia.mp4"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(media, "duration", lambda p: 1500.0)
+    monkeypatch.setattr(media, "extract_audio", lambda *a: Path(a[1]))
+    s = pipeline.Settings(media=src, out=tmp_path / "relacia.srt", lang="sk", chunk_seconds=600,
+                          cache_dir=tmp_path / "cache", log=lambda m: None)
+    t = pipeline.Transcriber.__new__(pipeline.Transcriber)
+    t.s, t.gem, t.system = s, gem, pipeline.build_system(s)
+    return t
+
+
+def test_finished_parts_survive_failure_and_are_reused(tmp_path, monkeypatch):
+    """Úsek 3 z 3 zlyhá (došiel kredit): pri ďalšom spustení sa pošle do Gemini len on."""
+    from subtitler.i18n import AppError
+
+    first = _FakeGem(fail_at=2)
+    with pytest.raises(AppError) as err:
+        _transcriber(tmp_path, monkeypatch, first).run()
+    assert first.calls == [0, 1, 2]
+    partial = tmp_path / "relacia.CIASTOCNE.srt"  # čiastočné SRT z hotových úsekov
+    assert err.value.partial == partial and "Veta 1." in partial.read_text(encoding="utf-8")
+    second = _FakeGem()
+    out = _transcriber(tmp_path, monkeypatch, second).run()
+    assert second.calls == [0]  # len chýbajúci úsek
+    text = out.read_text(encoding="utf-8")
+    assert "Veta 0." in text and "Veta 1." in text
+    assert not any((tmp_path / "cache").iterdir())  # po úspechu sa uložené úseky zmažú
+
+
+def test_out_of_credit_is_not_retried():
+    from subtitler.backend import is_out_of_credit
+
+    assert is_out_of_credit("402 RESOURCE_EXHAUSTED. {'error': {'code': 402, 'message': 'Your prepayment credits are depleted.")
+    assert not is_out_of_credit("429 RESOURCE_EXHAUSTED. Quota exceeded")
+    assert not is_out_of_credit("503 UNAVAILABLE. The model is overloaded.")
+
+
+def test_srt_ansi_windows_1250_with_replacements(tmp_path):
+    cues = [srt.Cue(0, 1, "Žltý kôň úpel ďábelské ódy – „áno“…"), srt.Cue(1, 2, "♪ Pieseň ♪ ①")]
+    p, bad = srt.write(cues, tmp_path / "a.srt", "ansi")
+    raw = p.read_bytes()
+    text = raw.decode("cp1250")
+    assert "Žltý kôň úpel ďábelské ódy – „áno“…" in text and "\r\n" in raw.decode("cp1250")
+    assert "# Pieseň # 1" in text and set(bad) == {"♪", "①"}
+    assert srt.parse(p)[0].text.startswith("Žltý")  # SRT editor aj aplikácia ho prečítajú
+    p2, _ = srt.write(cues, tmp_path / "b.srt", "utf-8-bom")
+    assert p2.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_dash_without_space():
+    out = _cues("turn", [_sp(0, "Jana", "Ahoj."), _sp(2, "Pavol", "Čau.")], dash_space=False)
+    assert out == ["-Ahoj.", "-Čau."]
+
+
+def test_new_preset_fields_defaults():
+    from subtitler.store import clean_preset
+
+    c = clean_preset({})
+    assert c["srt_encoding"] == "ansi" and c["dash_space"] is True
+    assert clean_preset({"srt_encoding": "latin9"})["srt_encoding"] == "ansi"

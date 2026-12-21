@@ -18,7 +18,7 @@ from . import store as store_mod
 from .i18n import AppError
 from .pipeline import Settings, transcribe
 
-VERSION = "0.1.5"
+VERSION = "0.1.7"
 
 MEDIA_TYPES = ("Video and audio (*.mp4;*.mkv;*.mov;*.avi;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac;*.aac)", "All files (*.*)")  # pywebview: názov len z písmen, číslic a medzier, inak dialóg zlyhá
 SRT_TYPES = ("SRT (*.srt)",)
@@ -27,6 +27,9 @@ ZIP_TYPES = ("Preset (*.zip)",)
 
 class Api:
     def __init__(self) -> None:
+        self._window_problem = ""  # záložný režim: prečo sa okno neotvorilo (kód pre rozhranie)
+        self._window_error = ""
+        self._window_error_file = ""
         self._window = None  # nastaví desktop.py (s podčiarkovníkom: pywebview neposiela do JS atribúty začínajúce „_“)
         self.native_dialogs = False  # záložný režim v prehliadači: dialógy cez tkinter
         self.store = store_mod.Store()
@@ -70,7 +73,12 @@ class Api:
             "models": self.models(),
             "desktop": self._window is not None or self.native_dialogs,
             "platform": sys.platform,
+            "window_problem": {"code": self._window_problem, "file": self._window_error_file} if self._window_problem else None,
         }
+
+    def window_error(self) -> str:
+        """Celý technický popis, prečo sa okno neotvorilo (tlačidlo Kopírovať v záložnom režime)."""
+        return self._window_error
 
     def set_ui_lang(self, lang: str) -> dict:
         self.store.save_local(ui_lang=i18n.norm(lang))
@@ -219,6 +227,10 @@ class Api:
             return res if isinstance(res, str) else res[0]
         if not self.native_dialogs:
             return None
+        from . import windialog
+
+        if windialog.available():  # Windows: natívny dialóg bez tkinter (záložný režim v prehliadači)
+            return windialog.ask(kind, file_types, save_filename)
         import tkinter
         from tkinter import filedialog
 
@@ -318,13 +330,14 @@ class Api:
             media=Path(p["media"]), out=Path(p["out"]), lang=lang, pairs=pr["pairs"],
             max_chars=pr["max_chars"], max_lines=pr["max_lines"], song_mark=pr["song_mark"],
             song_prefix=pr["song_prefix"], song_max_chars=pr["song_max_chars"], song_max_lines=pr["song_max_lines"],
-            dash_mode=pr["dash_mode"],
+            dash_mode=pr["dash_mode"], dash_space=pr["dash_space"], encoding=pr["srt_encoding"],
             min_dur=pr["min_dur"], max_dur=pr["max_dur"], cps=pr["cps"],
             characters=(p.get("preset") or {}).get("characters", ""), context=(p.get("preset") or {}).get("context", ""),
             preset=(p.get("preset") or {}).get("name", ""), model=pr["model"], effort=pr["effort"],
             chunk_seconds=float(pr["chunk_seconds"]),
             api_key=(st.local.get("google_key") or "").strip(),
             log=self._log, progress=self._progress, should_cancel=lambda: self._cancel,
+            cache_dir=store_mod.user_dir() / "cache",
         )
         estimate, minutes = None, 0.0
         try:
@@ -338,10 +351,13 @@ class Api:
             status = "done"
             with self._lock:
                 self._job.update(done=True, state="done", output=out, progress=1.0, stage=s.t("st_done"))
-        except InterruptedError:
+        except InterruptedError as e:
             status = "cancelled"
+            msg = s.t("cancelled")
+            if getattr(e, "partial", None):
+                msg += "\n" + s.t("log_partial", path=e.partial)
             with self._lock:
-                self._job.update(state="cancelled", error=s.t("cancelled"))
+                self._job.update(state="cancelled", error=msg)
         except Exception as e:  # noqa: BLE001 – zobrazí sa v okne
             msg = self._err(e)
             low = msg.lower()
@@ -349,6 +365,10 @@ class Api:
                     "api_key" in low or "api key" in low or "401" in msg or "permission_denied" in low
                     or "unauthenticated" in low):
                 msg = s.t("bad_key")
+            elif any(x in msg for x in backend.RETRY_MARKS):
+                msg += "\n" + s.t("resume_hint")
+            if getattr(e, "partial", None):
+                msg += "\n" + s.t("log_partial", path=e.partial)
             with self._lock:
                 self._job.update(state="error", error=msg)
         finally:

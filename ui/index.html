@@ -43,6 +43,10 @@
   </div>
 </header>
 <div class="banner" id="banner" hidden></div>
+<div class="banner window-problem" id="window-problem" hidden>
+  <div><b data-i18n="wp_title"></b> <span id="wp-text"></span><div class="small" id="wp-file"></div></div>
+  <button class="btn small" id="wp-copy" data-i18n="wp_copy"></button>
+</div>
 
 <!-- ============ PRÁCA ============ -->
 <main class="layout" id="view-work">
@@ -140,6 +144,12 @@
           <option value="turn" data-i18n="dash_turn"></option>
           <option value="off" data-i18n="dash_off"></option>
         </select></label>
+        <label class="check span2"><input type="checkbox" data-f="dash_space"><span data-i18n="dash_space"></span></label>
+        <label class="span2"><span data-i18n="srt_encoding"></span><select data-f="srt_encoding">
+          <option value="ansi">ANSI (Windows-1250)</option>
+          <option value="utf-8">UTF-8</option>
+          <option value="utf-8-bom">UTF-8 s BOM / with BOM</option>
+        </select></label>
       </div>
       <p class="hint" style="margin-top:10px" data-i18n="limits_hint"></p>
     </section>
@@ -157,9 +167,9 @@
     <section class="card">
       <div class="card-head"><h2 data-i18n="s_timing"></h2></div>
       <div class="grid">
-        <label><span data-i18n="min_dur"></span><input type="number" step="0.1" min="0.2" max="5" data-f="min_dur"></label>
-        <label><span data-i18n="max_dur"></span><input type="number" step="0.5" min="1" max="20" data-f="max_dur"></label>
-        <label><span data-i18n="cps"></span><input type="number" step="1" min="5" max="40" data-f="cps"></label>
+        <label><span data-i18n="min_dur"></span><input type="text" inputmode="decimal" data-num min="0.2" max="5" data-f="min_dur"></label>
+        <label><span data-i18n="max_dur"></span><input type="text" inputmode="decimal" data-num min="1" max="20" data-f="max_dur"></label>
+        <label><span data-i18n="cps"></span><input type="text" inputmode="decimal" data-num min="5" max="40" data-f="cps"></label>
         <label><span data-i18n="chunk_seconds"></span><input type="number" step="60" min="60" max="1800" data-f="chunk_seconds"></label>
       </div>
     </section>

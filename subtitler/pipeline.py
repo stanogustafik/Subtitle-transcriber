@@ -36,6 +36,8 @@ class Settings:
     song_prefix: str = ""                # "" = predvolené podľa jazyka rozhrania
     song_max_chars: int = 34
     song_max_lines: int = 1
+    dash_space: bool = True              # „- Text“ alebo „-Text“ (ráta sa do limitu znakov)
+    encoding: str = "ansi"               # SRT: ansi (Windows-1250) | utf-8 | utf-8-bom
     dash_mode: str = "inside"            # pomlčka: "off" | "inside" (dvaja v titulku) | "turn" (každá nová replika)
     min_dur: float = 1.0                 # s
     max_dur: float = 7.0                 # s
@@ -48,6 +50,7 @@ class Settings:
     chunk_seconds: float = 600.0
     overlap: float = 10.0
     work_dir: Path | None = None
+    cache_dir: Path | None = None        # hotové úseky (pri zlyhaní sa pri ďalšom spustení nepošlú znova)
     api_key: str = ""
     should_cancel: Callable[[], bool] = lambda: False
     log: Callable[[str], None] = print
@@ -201,12 +204,13 @@ def split_turns(text: str) -> list[str]:
     return [t.strip() for t in turns if t.strip()]
 
 
-def speech_groups(turns: list[str], new_turn: bool, mode: str, max_chars: int, max_lines: int) -> list[list[str]]:
+def speech_groups(turns: list[str], new_turn: bool, mode: str, max_chars: int, max_lines: int,
+                  dash: str = DASH) -> list[list[str]]:
     """Repliky → titulky (skupiny riadkov). Pomlčka sa ráta do limitu znakov na riadok.
     new_turn: prvá replika je začiatok novej repliky (iný hovoriaci než v predošlom titulku).
     mode "turn": pomlčka na začiatku každej novej repliky; "inside": len keď sú v jednom titulku dve repliky."""
     width, max_lines = max(10, int(max_chars)), max(1, int(max_lines))
-    reserve = len(DASH)  # miesto na pomlčku si nechávame vždy, aby sa riadok po jej pridaní nepredĺžil
+    reserve = len(dash)  # miesto na pomlčku si nechávame vždy, aby sa riadok po jej pridaní nepredĺžil
     groups: list[list[tuple[int, bool, str]]] = []  # (číslo repliky, prvý riadok repliky, text)
     cur: list[tuple[int, bool, str]] = []
     for i, turn in enumerate(turns):
@@ -224,10 +228,10 @@ def speech_groups(turns: list[str], new_turn: bool, mode: str, max_chars: int, m
         lines = []
         for n, (i, first, line) in enumerate(g):
             if mode == "turn":
-                dash = first and (i > 0 or new_turn)
+                put = first and (i > 0 or new_turn)
             else:  # inside: každý hovoriaci v spoločnom titulku dostane pomlčku na svojom prvom riadku
-                dash = several and (first or n == 0)
-            lines.append((DASH if dash else "") + line)
+                put = several and (first or n == 0)
+            lines.append((dash if put else "") + line)
         out.append(lines)
     return out
 
@@ -258,7 +262,7 @@ def format_cues(raw: list[dict], s: Settings) -> list[Cue]:
             turns = split_turns(text)
             speaker = (c.get("speaker") or "").strip().casefold()
             new_turn = last_speaker is None or not speaker or speaker != last_speaker
-            groups = speech_groups(turns, new_turn, s.dash_mode, max_chars, max_lines)
+            groups = speech_groups(turns, new_turn, s.dash_mode, max_chars, max_lines, DASH if s.dash_space else "-")
             last_speaker = speaker if len(turns) == 1 and speaker else None
         else:
             if kind == "speech":  # pomlčky vypnuté: odstrániť aj tie, ktoré napísal model
@@ -328,30 +332,84 @@ class Transcriber:
         s.log(s.t("log_chunks", n=len(chunks), s=int(s.chunk_seconds), o=int(s.overlap)))
         raw: list[dict] = []
         previous: list[dict] = []
-        for ch in chunks:
-            self._check_cancel()
-            n = len(chunks)
-            s.progress(0.02 + 0.93 * ch.index / n, s.t("st_chunk", i=ch.index + 1, n=n))
-            s.log(s.t("log_chunk", i=ch.index + 1, n=n, a=srt.fmt(ch.core_start), b=srt.fmt(min(ch.core_end, total))))
-            audio = media.extract_audio(s.media, work / f"part_{ch.index:03d}.mp3", ch.audio_start, ch.audio_len)
-            s.log(s.t("log_upload"))
-            f = self.gem.upload(audio)
-            try:
-                data = self.gem.generate(self.system, f, self._intro(ch, n, previous), SCHEMA)
-            finally:
-                self.gem.delete(f)
-                audio.unlink(missing_ok=True)
-            if s.debug_json:
-                (work / f"part_{ch.index:03d}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-            mine = merge_chunk(data.get("cues", []), ch)
-            raw += mine
-            previous = mine[-4:] or previous
+        cache = self._cache_dir(total)
+        try:
+            for ch in chunks:
+                self._check_cancel()
+                n = len(chunks)
+                s.progress(0.02 + 0.93 * ch.index / n, s.t("st_chunk", i=ch.index + 1, n=n))
+                s.log(s.t("log_chunk", i=ch.index + 1, n=n, a=srt.fmt(ch.core_start), b=srt.fmt(min(ch.core_end, total))))
+                done = cache / f"part_{ch.index:03d}.json" if cache else None
+                if done and done.exists():
+                    try:
+                        mine = json.loads(done.read_text(encoding="utf-8"))
+                        s.log(s.t("log_cached"))
+                        raw += mine
+                        previous = mine[-4:] or previous
+                        continue
+                    except ValueError:
+                        pass
+                audio = media.extract_audio(s.media, work / f"part_{ch.index:03d}.mp3", ch.audio_start, ch.audio_len)
+                s.log(s.t("log_upload"))
+                f = self.gem.upload(audio)
+                try:
+                    data = self.gem.generate(self.system, f, self._intro(ch, n, previous), SCHEMA)
+                finally:
+                    self.gem.delete(f)
+                    audio.unlink(missing_ok=True)
+                if s.debug_json:
+                    (work / f"part_{ch.index:03d}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+                mine = merge_chunk(data.get("cues", []), ch)
+                if done:
+                    done.write_text(json.dumps(mine, ensure_ascii=False), encoding="utf-8")
+                raw += mine
+                previous = mine[-4:] or previous
+        except BaseException as e:  # chyba alebo zrušenie uprostred: zachrániť, čo je hotové
+            if raw:
+                part = self._write_partial(raw)
+                if part:
+                    e.partial = part  # type: ignore[attr-defined]
+            raise
         self._check_cancel()
         cues = format_cues(raw, s)
-        out = srt.write(cues, s.out)
+        out, bad = srt.write(cues, s.out, s.encoding)
+        if bad:
+            s.log(s.t("log_replaced", n=len(bad), chars=" ".join(sorted(set(bad)))[:60]))
+        if cache:
+            shutil.rmtree(cache, ignore_errors=True)  # hotovo – uložené úseky už netreba
         s.progress(1.0, s.t("st_done"))
         s.log(s.t("log_cues", n=len(cues), path=out))
         return out
+
+    def _write_partial(self, raw: list[dict]) -> Path | None:
+        """Čiastočné SRT z hotových úsekov vedľa cieľového súboru (napr. relacia.CIASTOCNE.srt)."""
+        s = self.s
+        try:
+            out = Path(s.out)
+            path = out.with_name(f"{out.stem}.{s.t('partial_suffix')}{out.suffix or '.srt'}")
+            srt.write(format_cues(raw, s), path, s.encoding)
+            s.log(s.t("log_partial", path=path))
+            return path
+        except Exception:  # noqa: BLE001 – záchrana nesmie zakryť pôvodnú chybu
+            return None
+
+    def _cache_dir(self, total: float) -> Path | None:
+        """Priečinok s hotovými úsekmi tohto súboru. Kľúč: súbor (cesta, veľkosť, čas zmeny) a všetko, čo mení
+        odpoveď AI (prompt, model, premýšľanie, delenie). Zmena nastavení = nový prepis."""
+        import hashlib
+
+        s = self.s
+        if not s.cache_dir:
+            return None
+        try:
+            st = Path(s.media).stat()
+            key = json.dumps([str(Path(s.media).resolve()), st.st_size, int(st.st_mtime), round(total, 1), self.system,
+                              s.model, s.effort, s.chunk_seconds, s.overlap], ensure_ascii=False)
+            d = Path(s.cache_dir) / hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+            d.mkdir(parents=True, exist_ok=True)
+            return d
+        except OSError:
+            return None
 
     def _intro(self, ch: media.Chunk, n: int, previous: list[dict]) -> str:
         pre = ch.core_start - ch.audio_start

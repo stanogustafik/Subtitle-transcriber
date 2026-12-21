@@ -20,7 +20,17 @@ MODELS = [
 ]
 DEFAULT_MODEL = MODELS[0]["id"]
 EFFORT = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH"}
-RETRY_MARKS = ("429", "500", "503", "UNAVAILABLE", "RESOURCE_EXHAUSTED")
+RETRY_MARKS = ("429", "500", "502", "503", "504", "UNAVAILABLE", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED")
+# Čakanie pred ďalším pokusom, keď je Gemini preťažený (spolu ~15 min). Hotové úseky sa medzitým nestratia:
+# pipeline ich ukladá a pri ďalšom spustení použije znova.
+RETRY_WAITS = (15, 30, 60, 90, 120, 180, 240, 300)
+
+
+def is_out_of_credit(msg: str) -> bool:
+    """402 = vyčerpaný predplatený kredit (Gemini ho hlási aj ako RESOURCE_EXHAUSTED, ako preťaženie)."""
+    low = msg.lower()
+    return (msg.lstrip().startswith("402") or "'code': 402" in msg or '"code": 402' in msg
+            or "credits are depleted" in low or "prepayment" in low)
 
 
 class Gemini:
@@ -64,7 +74,8 @@ class Gemini:
                 kw["thinking_config"] = types.ThinkingConfig(thinking_level=EFFORT.get(self.s.effort, "MEDIUM"))
             return types.GenerateContentConfig(**kw)
 
-        for attempt in range(4):
+        attempt = 0
+        while True:
             if self.s.should_cancel():
                 raise InterruptedError()
             try:
@@ -75,10 +86,16 @@ class Gemini:
                 if self.use_thinking and "thinking" in msg.lower():
                     self.use_thinking = False  # model nepodporuje nastavenie premýšľania
                     continue
-                if attempt < 3 and any(x in msg for x in RETRY_MARKS):
-                    wait = 15 * (attempt + 1)
-                    self.log(self.s.t("log_retry", s=wait))
-                    time.sleep(wait)
+                if is_out_of_credit(msg):  # opakovanie nepomôže, treba doplniť kredit
+                    raise AppError("no_credit") from e
+                if attempt < len(RETRY_WAITS) and any(x in msg for x in RETRY_MARKS):
+                    wait = RETRY_WAITS[attempt]
+                    attempt += 1
+                    self.log(self.s.t("log_retry", s=wait, i=attempt, n=len(RETRY_WAITS)))
+                    for _ in range(wait):  # po sekundách, aby Zrušiť fungovalo hneď
+                        if self.s.should_cancel():
+                            raise InterruptedError()
+                        time.sleep(1)
                     continue
                 raise
         u = resp.usage_metadata
