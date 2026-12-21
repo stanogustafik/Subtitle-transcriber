@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subtitle Transcriber</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="3" y="6" width="26" height="20" rx="3" fill="currentColor" opacity=".18"/>
+      <rect x="3" y="6" width="26" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M8 17h16M10 21.5h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <div><h1>Subtitle Transcriber</h1><p><span data-i18n="tagline"></span> · <span id="app-version"></span></p></div>
+  </div>
+  <div class="preset-bar">
+    <span class="preset-label" data-i18n="project"></span>
+    <div class="preset-pick">
+      <select id="preset-select"></select>
+      <button class="icon-btn square" id="preset-menu-btn" aria-haspopup="menu" data-i18n-title="project_manage">
+        <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>
+      </button>
+      <div class="menu" id="preset-menu" role="menu" hidden>
+        <button data-act="new" data-i18n="m_new"></button>
+        <button data-act="dup" data-i18n="m_dup"></button>
+        <button data-act="rename" data-i18n="m_rename"></button>
+        <hr>
+        <button data-act="export" data-i18n="m_export"></button>
+        <button data-act="import" data-i18n="m_import"></button>
+        <hr>
+        <button data-act="delete" class="danger" data-i18n="m_delete"></button>
+      </div>
+    </div>
+  </div>
+  <div class="top-right">
+    <div class="segmented" id="views">
+      <button data-view="work" class="on" data-i18n="view_work"></button>
+      <button data-view="settings" data-i18n="view_settings"></button>
+    </div>
+  </div>
+</header>
+<div class="banner" id="banner" hidden></div>
+
+<!-- ============ PRÁCA ============ -->
+<main class="layout" id="view-work">
+  <div class="col">
+    <section class="card">
+      <div class="card-head"><span class="step">1</span><h2 data-i18n="file"></h2></div>
+      <div class="file-row" id="file-row">
+        <div class="file-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h12v12H4zM16 10l5-3v10l-5-3"/></svg></div>
+        <div class="file-text">
+          <div class="file-label" data-i18n="file_label"></div>
+          <div class="file-name" id="file-name"></div>
+        </div>
+        <button class="btn" id="pick-media" data-i18n="choose"></button>
+      </div>
+      <div id="dev-path" class="input-group" style="margin-top:10px" hidden>
+        <input id="media-path" placeholder="/path/to/video.mp4">
+        <button class="btn" id="media-path-ok">OK</button>
+      </div>
+      <div class="field" style="margin-top:14px">
+        <span data-i18n="out_label"></span>
+        <div class="input-group"><input id="out-path"><button class="btn" id="pick-out" data-i18n="change"></button></div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><span class="step">2</span><h2 data-i18n="summary"></h2></div>
+      <div id="summary" class="small"></div>
+      <p class="hint" style="margin-top:10px"><button class="link" id="to-settings" data-i18n="change_settings"></button></p>
+    </section>
+  </div>
+  <div class="col">
+    <section class="card">
+      <div class="card-head"><span class="step">3</span><h2 data-i18n="run"></h2></div>
+      <div class="estimate" id="estimate"></div>
+      <div class="run-actions" style="justify-content:flex-start;margin-top:12px">
+        <button class="btn primary big" id="start" data-i18n="start"></button>
+        <button class="btn big" id="cancel" hidden data-i18n="cancel"></button>
+      </div>
+      <div id="run-box" hidden style="margin-top:16px;display:flex;flex-direction:column;gap:12px">
+        <div class="run-top"><div><b id="run-stage"></b></div><div class="run-time mono" id="run-time">0:00</div></div>
+        <div class="progress"><div class="bar" id="bar"></div></div>
+        <div class="error-text" id="run-error"></div>
+        <div class="cost-card" id="cost" hidden></div>
+        <div class="run-actions" id="done-actions" hidden>
+          <button class="btn" id="open-folder" data-i18n="open_folder"></button>
+          <button class="btn primary" id="open-file" data-i18n="open_file"></button>
+        </div>
+        <details class="log"><summary data-i18n="log"></summary><pre id="log"></pre></details>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- ============ NASTAVENIA ============ -->
+<main class="layout" id="view-settings" hidden>
+  <div class="col">
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="s_app"></h2></div>
+      <div class="settings-panel">
+        <label><span data-i18n="ui_language"></span><select id="ui-lang"></select></label>
+        <label><span data-i18n="api_key"></span>
+          <div class="input-group"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…">
+          <button class="btn" id="key-toggle" data-i18n="show"></button></div>
+          <span class="muted small" id="key-note"></span></label>
+        <div class="field"><span data-i18n="currency"></span>
+          <div class="currency-row">
+            <div class="segmented" id="currency-seg"><button data-cur="USD">USD</button><button data-cur="EUR">EUR</button></div>
+            <span class="rate small muted" id="rate-info"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="s_languages"></h2></div>
+      <p class="hint" data-i18n="languages_hint"></p>
+      <div class="pairs-head"><span data-i18n="spoken"></span><span></span><span data-i18n="subs_in"></span><span></span></div>
+      <div id="pairs"></div>
+      <div class="row-actions">
+        <button class="btn small" id="add-pair" data-i18n="add_pair"></button>
+        <label class="inline"><span class="muted small" data-i18n="all_to"></span><select id="all-to"></select></label>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="s_limits"></h2></div>
+      <div class="grid">
+        <label><span data-i18n="max_chars"></span><input type="number" min="10" max="80" data-f="max_chars"></label>
+        <label><span data-i18n="max_lines"></span><input type="number" min="1" max="4" data-f="max_lines"></label>
+      </div>
+      <p class="hint" style="margin-top:10px" data-i18n="limits_hint"></p>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="s_songs"></h2></div>
+      <label class="check"><input type="checkbox" data-f="song_mark"><span data-i18n="song_mark"></span></label>
+      <div class="grid" style="margin-top:12px">
+        <label class="span2"><span data-i18n="song_prefix"></span><input data-f="song_prefix" id="song-prefix"></label>
+        <label><span data-i18n="song_max_chars"></span><input type="number" min="10" max="80" data-f="song_max_chars"></label>
+        <label><span data-i18n="song_max_lines"></span><input type="number" min="1" max="4" data-f="song_max_lines"></label>
+      </div>
+    </section>
+  </div>
+  <div class="col">
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="s_timing"></h2></div>
+      <div class="grid">
+        <label><span data-i18n="min_dur"></span><input type="number" step="0.1" min="0.2" max="5" data-f="min_dur"></label>
+        <label><span data-i18n="max_dur"></span><input type="number" step="0.5" min="1" max="20" data-f="max_dur"></label>
+        <label><span data-i18n="cps"></span><input type="number" step="1" min="5" max="40" data-f="cps"></label>
+        <label><span data-i18n="chunk_seconds"></span><input type="number" step="60" min="60" max="1800" data-f="chunk_seconds"></label>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="s_characters"></h2></div>
+      <p class="hint" data-i18n="characters_hint"></p>
+      <textarea class="mono" rows="6" data-f="characters" data-i18n-ph="characters_ph"></textarea>
+      <label style="margin-top:12px"><span data-i18n="context"></span>
+        <textarea rows="4" data-f="context" data-i18n-ph="context_ph"></textarea></label>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="s_ai"></h2></div>
+      <div class="model-list" id="models"></div>
+      <p class="hint" style="margin-top:10px" data-i18n="price_note"></p>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="s_history"></h2></div>
+      <div class="history-wrap" id="history"></div>
+    </section>
+  </div>
+</main>
+
+<div class="overlay" id="ask" hidden>
+  <div class="run-card ask-card">
+    <h2 id="ask-title"></h2>
+    <input id="ask-input">
+    <div class="run-actions"><button class="btn" id="ask-cancel" data-i18n="cancel"></button><button class="btn primary" id="ask-ok">OK</button></div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

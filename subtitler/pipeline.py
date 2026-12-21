@@ -1,0 +1,310 @@
+"""Hlavný tok: video/audio → zvuk po kúskoch → Gemini → titulky → SRT."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from string import Template
+from typing import Callable
+
+from . import backend, costs, i18n, media, srt
+from .srt import Cue
+
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+PROMPTS = ROOT / "config" / "prompts"
+
+AUTO = "auto"  # „iný/neznámy jazyk“ v dvojici jazykov
+
+
+def prompt_file(lang: str) -> Path:
+    return PROMPTS / f"system.{i18n.norm(lang)}.md"
+
+
+@dataclass
+class Settings:
+    media: Path
+    out: Path
+    lang: str = "en"                     # jazyk rozhrania = jazyk promptu, logu a chýb
+    pairs: list = field(default_factory=lambda: [{"audio": "sk", "subs": "sk"}])  # jazyk reči → jazyk titulkov
+    max_chars: int = 34
+    max_lines: int = 2
+    song_mark: bool = True
+    song_prefix: str = ""                # "" = predvolené podľa jazyka rozhrania
+    song_max_chars: int = 34
+    song_max_lines: int = 1
+    min_dur: float = 1.0                 # s
+    max_dur: float = 7.0                 # s
+    cps: float = 17.0                    # max. znakov za sekundu (rýchlosť čítania)
+    characters: str = ""                 # riadky „Meno = jazyk  # poznámka“
+    context: str = ""
+    preset: str = ""
+    model: str = backend.DEFAULT_MODEL
+    effort: str = "medium"
+    chunk_seconds: float = 600.0
+    overlap: float = 10.0
+    work_dir: Path | None = None
+    api_key: str = ""
+    should_cancel: Callable[[], bool] = lambda: False
+    log: Callable[[str], None] = print
+    progress: Callable[[float, str], None] = lambda f, msg: None
+    debug_json: bool = False             # surové odpovede modelu sa ukladajú len na požiadanie, nie do logu
+    usage: costs.Usage = field(default_factory=costs.Usage)
+
+    def __post_init__(self):
+        self.lang = i18n.norm(self.lang)
+
+    def t(self, key: str, **kw) -> str:
+        return i18n.t(self.lang, key, **kw)
+
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "cues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "start": {"type": "number", "description": "Start in seconds from the beginning of the audio."},
+                    "end": {"type": "number", "description": "End in seconds from the beginning of the audio."},
+                    "kind": {"type": "string", "enum": ["speech", "sound", "song"]},
+                    "speaker": {"type": "string"},
+                    "language": {"type": "string", "description": "Spoken language code, e.g. sk, cs; empty for sounds."},
+                    "text": {"type": "string"},
+                },
+                "required": ["start", "end", "kind", "speaker", "language", "text"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["cues"],
+    "additionalProperties": False,
+}
+
+# ---- texty promptu, ktoré skladá program (v jazyku rozhrania) ----
+PROMPT_PARTS = {
+    "en": {
+        "same": "- Speech in {a}: write the subtitles in {a}, exactly as spoken (do not translate).",
+        "tr": "- Speech in {a}: write the subtitles in {s} (translate naturally).",
+        "any": "- Speech in any other language: write the subtitles in {s}.",
+        "auto_audio": "The spoken language is not set; detect it yourself.",
+        "rule": "Decide by who is speaking: every subtitle follows the rule of the language that speaker uses. Put the code of the spoken language into `language`.",
+        "chars": "## Characters\nUse these names for `speaker`. Language in brackets is the language of that character.",
+        "ctx": "## About the programme",
+        "speaks": "speaks {l}",
+    },
+    "sk": {
+        "same": "- Reč v jazyku {a}: titulky napíš po {a}, presne ako sa hovorí (neprekladaj).",
+        "tr": "- Reč v jazyku {a}: titulky napíš v jazyku {s} (prelož prirodzene).",
+        "any": "- Reč v ľubovoľnom inom jazyku: titulky napíš v jazyku {s}.",
+        "auto_audio": "Hovorený jazyk nie je nastavený; rozpoznaj ho sám.",
+        "rule": "Rozhoduj podľa toho, kto hovorí: každý titulok sa riadi pravidlom jazyka, ktorým daný hovoriaci hovorí. Kód hovoreného jazyka daj do `language`.",
+        "chars": "## Postavy\nTieto mená používaj v `speaker`. Jazyk v zátvorke je jazyk danej postavy.",
+        "ctx": "## O relácii",
+        "speaks": "hovorí: {l}",
+    },
+    "cs": {
+        "same": "- Řeč v jazyce {a}: titulky napiš v jazyce {a}, přesně jak se mluví (nepřekládej).",
+        "tr": "- Řeč v jazyce {a}: titulky napiš v jazyce {s} (přelož přirozeně).",
+        "any": "- Řeč v jakémkoli jiném jazyce: titulky napiš v jazyce {s}.",
+        "auto_audio": "Mluvený jazyk není nastaven; rozpoznej ho sám.",
+        "rule": "Rozhoduj podle toho, kdo mluví: každý titulek se řídí pravidlem jazyka, kterým daný mluvčí mluví. Kód mluveného jazyka dej do `language`.",
+        "chars": "## Postavy\nTato jména používej v `speaker`. Jazyk v závorce je jazyk dané postavy.",
+        "ctx": "## O pořadu",
+        "speaks": "mluví: {l}",
+    },
+}
+
+
+def parse_characters(text: str) -> list[dict]:
+    """Riadky „Meno = jazyk  # poznámka“ (jazyk aj poznámka sú voliteľné)."""
+    out = []
+    for line in text.splitlines():
+        body, _, note = line.partition("#")
+        body = body.strip()
+        if not body:
+            continue
+        name, _, lang = (p.strip() for p in body.partition("="))
+        if name:
+            out.append({"name": name, "lang": lang.lower()[:2] if lang else "", "note": note.strip()})
+    return out
+
+
+def languages_block(s: Settings) -> str:
+    p = PROMPT_PARTS[s.lang]
+    nm = lambda c: i18n.lang_name(c, s.lang)  # noqa: E731
+    lines = []
+    for pair in s.pairs:
+        a, sub = pair.get("audio") or AUTO, pair.get("subs") or pair.get("audio") or AUTO
+        if a == AUTO:
+            lines.append(p["any"].format(s=nm(sub)))
+        elif a == sub or sub == AUTO:
+            lines.append(p["same"].format(a=nm(a)))
+        else:
+            lines.append(p["tr"].format(a=nm(a), s=nm(sub)))
+    if len(s.pairs) > 1:
+        lines.append(p["rule"])
+    return "\n".join(lines)
+
+
+def build_system(s: Settings) -> str:
+    p = PROMPT_PARTS[s.lang]
+    chars = parse_characters(s.characters)
+    chars_block = ""
+    if chars:
+        rows = []
+        for c in chars:
+            extra = [p["speaks"].format(l=i18n.lang_name(c["lang"], s.lang))] if c["lang"] else []
+            if c["note"]:
+                extra.append(c["note"])
+            rows.append(f"- {c['name']}" + (f" ({'; '.join(extra)})" if extra else ""))
+        chars_block = p["chars"] + "\n" + "\n".join(rows) + "\n\n"
+    ctx_block = f"{p['ctx']}\n{s.context.strip()}\n" if s.context.strip() else ""
+    return Template(prompt_file(s.lang).read_text(encoding="utf-8")).substitute(
+        max_chars=s.max_chars, max_lines=s.max_lines,
+        song_max_chars=s.song_max_chars, song_max_lines=s.song_max_lines,
+        song_prefix=i18n.song_prefix(s.song_prefix, s.lang).strip() + " ",
+        languages=languages_block(s), characters=chars_block, context=ctx_block).strip() + "\n"
+
+
+# ---------------------------------------------------------------- spracovanie odpovedí
+def merge_chunk(cues: list[dict], chunk: media.Chunk) -> list[dict]:
+    """Posunie časy na čas celého súboru a nechá len titulky, ktoré začínajú v jadre úseku."""
+    out = []
+    for c in cues:
+        start = float(c["start"]) + chunk.audio_start
+        end = float(c["end"]) + chunk.audio_start
+        if end < start:
+            start, end = end, start
+        if chunk.core_start <= start < chunk.core_end and (c.get("text") or "").strip():
+            out.append({**c, "start": start, "end": end})
+    return out
+
+
+def format_cues(raw: list[dict], s: Settings) -> list[Cue]:
+    """Surové titulky od modelu → hotové: veľké písmená pri zvukoch, označenie piesne, limity riadkov, časovanie."""
+    prefix = i18n.song_prefix(s.song_prefix, s.lang)
+    raw = sorted(raw, key=lambda c: (c["start"], c["end"]))
+    out: list[Cue] = []
+    in_song_until = -1e9
+    for c in raw:
+        kind = c.get("kind") if c.get("kind") in ("speech", "sound", "song") else "speech"
+        text = re.sub(r"[ \t]+", " ", (c.get("text") or "").replace("\r", "")).strip()
+        text = "\n".join(l.strip() for l in text.split("\n") if l.strip())
+        if not text:
+            continue
+        if kind == "sound":
+            text = text.upper()
+        max_chars, max_lines = (s.song_max_chars, s.song_max_lines) if kind == "song" else (s.max_chars, s.max_lines)
+        if kind == "song":
+            first = c["start"] - in_song_until > 5.0  # nová pieseň, ak je od predošlej titulku pauza
+            in_song_until = c["end"]
+            if first and s.song_mark and prefix and not text.upper().startswith(prefix.strip().upper()):
+                text = prefix + text
+        groups = layout_groups(text, max_chars, max_lines)
+        total = sum(len(" ".join(g)) for g in groups) or 1
+        t0, dur = c["start"], max(0.1, c["end"] - c["start"])
+        for g in groups:
+            share = len(" ".join(g)) / total * dur
+            out.append(Cue(t0, t0 + share, "\n".join(g), kind))
+            t0 += share
+    return fix_timing(out, s)
+
+
+def layout_groups(text: str, max_chars: int, max_lines: int) -> list[list[str]]:
+    return srt.layout(text, max_chars, max_lines) or [[text]]
+
+
+def fix_timing(cues: list[Cue], s: Settings, gap: float = 0.04) -> list[Cue]:
+    """Minimálna a maximálna dĺžka titulku, rýchlosť čítania a žiadne prekrývanie."""
+    for i, c in enumerate(cues):
+        nxt = cues[i + 1].start if i + 1 < len(cues) else float("inf")
+        need = max(s.min_dur, len(c.text.replace("\n", " ")) / s.cps if s.cps > 0 else 0)
+        end = c.end
+        if end - c.start < need:
+            end = c.start + need
+        if s.max_dur > 0 and end - c.start > s.max_dur and need <= s.max_dur:
+            end = c.start + s.max_dur
+        if end > nxt - gap:
+            end = max(c.start + 0.3, nxt - gap) if nxt - gap > c.start + 0.3 else min(end, nxt)
+        c.end = max(end, c.start + 0.1)
+    return cues
+
+
+# ---------------------------------------------------------------- hlavná trieda
+class Transcriber:
+    def __init__(self, s: Settings):
+        self.s = s
+        self.gem = backend.Gemini(s, s.log)
+        self.system = build_system(s)
+
+    def run(self) -> Path:
+        s = self.s
+        own = s.work_dir is None
+        work = Path(s.work_dir or tempfile.mkdtemp(prefix="subtitler_"))
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            return self._run(work)
+        finally:
+            if own:
+                shutil.rmtree(work, ignore_errors=True)
+
+    def _check_cancel(self) -> None:
+        if self.s.should_cancel():
+            raise InterruptedError(self.s.t("cancelled"))
+
+    def _run(self, work: Path) -> Path:
+        s = self.s
+        if s.preset:
+            s.log(s.t("log_preset", name=s.preset))
+        s.log(s.t("log_ai", model=s.model))
+        pairs = ", ".join(f"{(p.get('audio') or AUTO)} → {p.get('subs') or p.get('audio') or AUTO}" for p in s.pairs)
+        s.log(s.t("log_langs", pairs=pairs))
+        total = media.duration(s.media)
+        s.log(s.t("log_duration", d=srt.fmt(total)))
+        chunks = media.plan_chunks(total, s.chunk_seconds, s.overlap)
+        s.log(s.t("log_chunks", n=len(chunks), s=int(s.chunk_seconds), o=int(s.overlap)))
+        raw: list[dict] = []
+        previous: list[dict] = []
+        for ch in chunks:
+            self._check_cancel()
+            n = len(chunks)
+            s.progress(0.02 + 0.93 * ch.index / n, s.t("st_chunk", i=ch.index + 1, n=n))
+            s.log(s.t("log_chunk", i=ch.index + 1, n=n, a=srt.fmt(ch.core_start), b=srt.fmt(min(ch.core_end, total))))
+            audio = media.extract_audio(s.media, work / f"part_{ch.index:03d}.mp3", ch.audio_start, ch.audio_len)
+            s.log(s.t("log_upload"))
+            f = self.gem.upload(audio)
+            try:
+                data = self.gem.generate(self.system, f, self._intro(ch, n, previous), SCHEMA)
+            finally:
+                self.gem.delete(f)
+                audio.unlink(missing_ok=True)
+            if s.debug_json:
+                (work / f"part_{ch.index:03d}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            mine = merge_chunk(data.get("cues", []), ch)
+            raw += mine
+            previous = mine[-4:] or previous
+        self._check_cancel()
+        cues = format_cues(raw, s)
+        out = srt.write(cues, s.out)
+        s.progress(1.0, s.t("st_done"))
+        s.log(s.t("log_cues", n=len(cues), path=out))
+        return out
+
+    def _intro(self, ch: media.Chunk, n: int, previous: list[dict]) -> str:
+        pre = ch.core_start - ch.audio_start
+        lines = [f"Part {ch.index + 1} of {n}. The audio has {pre:.0f} s of context before the actual part "
+                 f"and about {ch.audio_end - min(ch.core_end, ch.audio_end):.0f} s after it. "
+                 "Times are in seconds from the beginning of THIS audio."]
+        if previous:
+            lines.append("The previous part ended with: " + " | ".join(
+                f"{c.get('speaker', '')}: {c['text']}" for c in previous))
+        return "\n".join(lines)
+
+
+def transcribe(settings: Settings) -> Path:
+    return Transcriber(settings).run()
