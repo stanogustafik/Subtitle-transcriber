@@ -42,6 +42,23 @@ def unblock_files() -> None:
             pass
 
 
+def bind_drop(window, api) -> None:
+    """Drag & drop do okna: plnú cestu súboru dá len pywebview (prehliadač ju z bezpečnostných dôvodov nepozná).
+    Výsledok pošle do rozhrania cez window.onFileDropped."""
+    import json
+
+    from webview.dom import DOMEventHandler
+
+    def on_drop(event):
+        info = api._drop_info(event)
+        if info:
+            window.evaluate_js(f"window.onFileDropped && window.onFileDropped({json.dumps(info)})")
+
+    doc = window.dom.document
+    doc.events.dragover += DOMEventHandler(lambda e: None, True, True)
+    doc.events.drop += DOMEventHandler(on_drop, True, True)
+
+
 def run_window(api, on_start=None) -> bool:
     """Natívne okno. Vráti False, ak sa nedá spustiť (napr. chýba .NET/pythonnet).
     on_start(window) beží vo vlákne po štarte okna (používa ho --smoketest)."""
@@ -52,6 +69,7 @@ def run_window(api, on_start=None) -> bool:
             "Subtitle Transcriber", url=str(ROOT / "ui" / "index.html"), js_api=api,
             width=1180, height=860, min_size=(900, 660), background_color="#f4f1ea", text_select=True)
         api._window = window
+        window.events.loaded += lambda: bind_drop(window, api)
         if on_start:
             webview.start(on_start, (window,))
         else:
@@ -82,6 +100,57 @@ def run_browser(api) -> None:
     except ImportError:
         pass
     serve(api, ROOT / "ui", open_browser=True, allow_dialogs=api.native_dialogs, auto_exit=True)
+
+
+def _close_file_dialogs() -> int:
+    """Windows: zatvorí otvorené dialógy (#32770) tohto procesu. Vráti, koľko ich bolo."""
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found: list = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        if pid.value == os.getpid() and cls.value == "#32770" and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(cb, 0)
+    for h in found:
+        user32.PostMessageW(h, 0x0010, 0, 0)  # WM_CLOSE = Zrušiť
+    return len(found)
+
+
+def smoke_file_dialog(window) -> str:
+    """Tlačidlo „Vybrať“ cez most JS -> Python: dialóg sa musí naozaj otvoriť (potom ho zavrieme)."""
+    import time
+
+    window.evaluate_js("window.__pick = 'pending'; window.pywebview.api.pick_file('media')"
+                       ".then(r => window.__pick = 'done:' + JSON.stringify(r), e => window.__pick = 'error:' + e)")
+    opened = 0
+    for _ in range(40):
+        time.sleep(0.5)
+        if sys.platform == "win32":
+            opened = _close_file_dialogs()
+            if opened:
+                break
+        state = window.evaluate_js("window.__pick")
+        if state != "pending":
+            return f"chyba: dialóg sa neotvoril, výsledok {state}"
+    else:
+        return "chyba: dialóg sa do 20 s neotvoril"
+    for _ in range(20):
+        time.sleep(0.5)
+        state = window.evaluate_js("window.__pick")
+        if state != "pending":
+            return f"ok: dialóg sa otvoril a zavrel ({state})" if state.startswith("done") else f"chyba: {state}"
+    return "chyba: dialóg sa nezavrel"
 
 
 def smoketest(out: Path, browser: bool) -> int:
@@ -135,7 +204,9 @@ def smoketest(out: Path, browser: bool) -> int:
                     for _ in range(120):
                         seen = json.loads(window.evaluate_js(js))
                         if seen["api"] and seen["version"] == f"v{VERSION}" and seen["tagline"].strip():
-                            res.update(ok=True, ui=seen)
+                            res.update(ui=seen)
+                            res["dialog"] = smoke_file_dialog(window)
+                            res.update(ok=res["dialog"].startswith("ok"))
                             break
                         time.sleep(0.5)
                     else:

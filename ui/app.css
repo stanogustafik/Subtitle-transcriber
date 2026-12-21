@@ -273,3 +273,11 @@ label.inline select { width: auto; }
 #summary li { margin: 3px 0; }
 #start:disabled { opacity: .45; }
 .model-opt .tag { color: var(--accent); font-size: 12px; font-weight: 600; margin-left: 6px; }
+
+/* drag & drop */
+#drop-zone { position: relative; }
+.drop-veil { display: none; position: absolute; inset: 0; z-index: 5; border-radius: inherit; align-items: center; justify-content: center;
+  border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent-soft) 92%, transparent); color: var(--accent);
+  font-size: 17px; font-weight: 600; pointer-events: none; }
+#drop-zone.dragging .drop-veil { display: flex; }
+#preset-name { width: 100%; }
